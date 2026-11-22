@@ -1,2 +1,474 @@
-# ekstra
-patreon clone
+# Ekstra
+
+Ekstra is an early-stage membership platform inspired by Patreon. The project
+currently provides the backend foundation for user authentication, platforms,
+and role-based access control, together with an initial public homepage.
+
+> **Project status:** early development. Password authentication and secure
+> session rotation are implemented. The product experience, creator tools,
+> memberships, payments, and automated tests are not yet implemented.
+
+## Contents
+
+- [Goals](#goals)
+- [Scope](#scope)
+- [Non-goals](#non-goals)
+- [Current implementation](#current-implementation)
+- [Architecture](#architecture)
+- [Repository structure](#repository-structure)
+- [Running locally](#running-locally)
+- [Docker development and build modes](#docker-development-and-build-modes)
+- [Database migrations](#database-migrations)
+- [Configuration](#configuration)
+- [HTTP endpoints](#http-endpoints)
+- [Database schema](#database-schema)
+- [Development](#development)
+- [Roadmap](#roadmap)
+
+## Goals
+
+## Scope
+
+## Non-goals
+
+## Current implementation
+
+Implemented:
+
+- Password registration and login.
+- Argon2id password hashing.
+- Opaque access and refresh tokens stored as hashes.
+- HTTP-only authentication cookies.
+- Refresh-token rotation, race handling, and reuse detection.
+- Session revocation during logout.
+- Authentication security-event records.
+- PostgreSQL tables for users, platforms, RBAC, sessions, and tokens.
+- Liveness and database-readiness endpoints.
+- Initial homepage layout.
+- Local development and production-like Docker Compose configurations.
+
+Not yet implemented:
+
+- Frontend registration and login flows.
+- Platform creation and management APIs.
+- Membership tiers, subscriptions, and payments.
+- Creator content and member feeds.
+- Administrative interfaces.
+- Automated backend, frontend, and integration tests.
+- Production deployment and operational monitoring.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] --> Nginx[Nginx]
+    Nginx -->|All other paths| Frontend[Next.js frontend]
+    Nginx -->|/api/*| Backend[Go API]
+    Frontend -.->|Server-side API requests| Backend
+    Backend --> Database[(PostgreSQL)]
+```
+
+Nginx provides one local entry point. Requests under `/api/` are forwarded to
+the Go backend with the `/api` prefix removed. All other requests are forwarded
+to Next.js. The frontend also defines an `/api/:path*` rewrite for situations
+where it is accessed without Nginx.
+
+The backend follows this request flow:
+
+```text
+HTTP route -> handler -> service -> repository -> PostgreSQL
+```
+
+- Handlers parse HTTP requests and select response status codes.
+- Services implement authentication and session workflows.
+- Repositories own SQL queries and transactions.
+- Migrations are the source of truth for the database schema.
+
+## Repository structure
+
+```text
+ekstra/
+  backend/
+    cmd/api/                 API entry point and route registration
+    internal/auth/           Password and token primitives
+    internal/config/         Environment configuration
+    internal/database/       PostgreSQL connection setup
+    internal/handlers/       HTTP handlers and responses
+    internal/models/         Database and domain structures
+    internal/repository/     SQL queries and transactions
+    internal/services/       Authentication workflows
+    migrations/              Versioned PostgreSQL migrations
+    scripts/                 Local migration helper
+  docker/nginx/              Local reverse-proxy configuration
+  frontend/
+    app/                     Next.js App Router entry points
+    features/                Feature-specific components and styles
+    public/                  Static assets
+  docker-compose.local.dev.example.yml
+  docker-compose.local.build.example.yml
+```
+
+More detailed component conventions are documented in
+[`backend/README.md`](backend/README.md) and
+[`frontend/AGENTS.md`](frontend/AGENTS.md).
+
+## Running locally
+
+### Prerequisites
+
+- Docker Desktop with Docker Compose.
+- PowerShell for the commands shown below.
+
+Go and Node.js are not required on the host when the complete stack is run
+through Docker.
+
+### Daily development
+
+Create a local Compose file:
+
+```powershell
+Copy-Item docker-compose.local.dev.example.yml docker-compose.local.dev.yml
+```
+
+Start PostgreSQL, apply the migrations, and then start the application:
+
+```powershell
+docker compose -f docker-compose.local.dev.yml up --detach db
+
+docker compose -f docker-compose.local.dev.yml `
+  --profile tools run --rm migrate
+
+docker compose -f docker-compose.local.dev.yml up
+```
+
+The local services are available at:
+
+| Service | Address |
+|---|---|
+| Application | <http://localhost:8080> |
+| Backend liveness | <http://localhost:8080/api/live> |
+| Backend readiness | <http://localhost:8080/api/ready> |
+| PostgreSQL | `localhost:5433` |
+
+`NGINX_PORT` and `POSTGRES_PORT` can be set before starting Compose to replace
+the default host ports.
+
+Stop the stack with:
+
+```powershell
+docker compose -f docker-compose.local.dev.yml down
+```
+
+Named volumes preserve the database, Go caches, and frontend dependencies.
+Add `--volumes` only when those local volumes should also be deleted.
+
+## Docker development and build modes
+
+The repository provides two Compose configurations for different jobs.
+
+| | Development mode | Build mode |
+|---|---|---|
+| File | `docker-compose.local.dev.example.yml` | `docker-compose.local.build.example.yml` |
+| Purpose | Daily coding and fast feedback | Production-like local verification |
+| Frontend | `next dev` with hot reload | Compiled standalone Next.js server |
+| Backend | `go run ./cmd/api` | Compiled Go binary |
+| Source code | Bind-mounted into containers | Copied into container images |
+| Dependencies | Installed or downloaded when containers start | Installed during image builds |
+| Code changes | Reflected without rebuilding | Require an image rebuild |
+| Runtime images | Node and Go development images | Minimal application runtime images |
+
+Use development mode while editing the application. Use build mode to confirm
+that the Dockerfiles and production builds work without source mounts or
+development servers.
+
+To run build mode:
+
+```powershell
+Copy-Item docker-compose.local.build.example.yml docker-compose.local.build.yml
+
+docker compose -f docker-compose.local.build.yml up --detach db
+
+docker compose -f docker-compose.local.build.yml `
+  --profile tools run --rm migrate
+
+docker compose -f docker-compose.local.build.yml up --build
+```
+
+Both modes use Nginx, PostgreSQL, the same backend environment contract, and an
+optional migration service. Do not run both modes simultaneously with their
+default ports.
+
+## Database migrations
+
+Migrations do not run automatically when the application starts. Apply them
+before using endpoints that access application tables.
+
+The Docker migration service uses the migration files from
+`backend/migrations`:
+
+```powershell
+docker compose -f docker-compose.local.dev.yml `
+  --profile tools run --rm migrate
+```
+
+When the `migrate` command is installed on the host, the PowerShell helper can
+also be used from the backend directory:
+
+```powershell
+cd backend
+Copy-Item .env.example .env
+./scripts/migrate.ps1 up
+```
+
+Available helper commands are `up`, `down`, `create`, and `force`. Review a
+rollback before running `down`, and use `force` only to repair a known migration
+state.
+
+Current migrations:
+
+| Version | Purpose |
+|---|---|
+| `000001` | Users, password providers, platforms, and RBAC tables |
+| `000002` | Authentication sessions and tokens |
+| `000003` | Refresh-token lifecycle metadata and security events |
+| `000004` | Correct password and external-provider uniqueness rules |
+
+## Configuration
+
+### Backend
+
+The backend reads `backend/.env` during direct local execution and environment
+variables in containers.
+
+| Variable | Required | Default | Purpose |
+|---|---:|---|---|
+| `APP_ENV` | No | `local` | Application environment |
+| `APP_PORT` | No | `8080` | Backend HTTP port |
+| `DB_HOST` | Yes | — | PostgreSQL host |
+| `DB_PORT` | Yes | — | PostgreSQL port |
+| `DB_USER` | Yes | — | PostgreSQL user |
+| `DB_PASSWORD` | Yes | — | PostgreSQL password |
+| `DB_NAME` | Yes | — | PostgreSQL database |
+| `DB_SSLMODE` | No | `disable` | PostgreSQL SSL mode |
+| `TRUSTED_PROXIES` | No | none | Comma-separated trusted proxy addresses or CIDRs |
+| `AUTH_COOKIE_SECURE` | No | `true` in production | Require HTTPS for authentication cookies |
+| `AUTH_COOKIE_DOMAIN` | No | current host | Authentication cookie domain |
+| `AUTH_COOKIE_SAME_SITE` | No | `lax` | `default`, `lax`, `strict`, or `none` |
+
+See [`backend/.env.example`](backend/.env.example) for a local template.
+
+### Frontend
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BACKEND_API_URL` | `http://localhost:8080` | Backend destination for Next.js API rewrites |
+
+The Compose files set this to the backend container address.
+
+## HTTP endpoints
+
+Through Nginx, backend routes are exposed under `/api`.
+
+| Method | Public path | Purpose |
+|---|---|---|
+| `GET` | `/api/live` | Process liveness check |
+| `GET` | `/api/ready` | Database readiness check |
+| `POST` | `/api/auth/register` | Create a password user and session |
+| `POST` | `/api/auth/login` | Create a session from password credentials |
+| `GET` | `/api/auth/me` | Return the authenticated user |
+| `POST` | `/api/auth/refresh` | Rotate the refresh token and issue new cookies |
+| `POST` | `/api/auth/logout` | Revoke the current session and clear cookies |
+
+The authentication endpoints use HTTP-only `access_token` and `refresh_token`
+cookies. Access tokens expire after 15 minutes, refresh tokens after 30 days,
+and sessions have a 90-day absolute lifetime.
+
+## Database schema
+
+```mermaid
+erDiagram
+    users {
+        bigint id PK
+        string email UK
+        string username UK
+        string status
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    user_auth_providers {
+        bigint id PK
+        bigint user_id FK
+        string provider
+        string provider_user_id
+        text password_hash
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    auth_sessions {
+        bigint id PK
+        bigint user_id FK
+        string client_type
+        string device_name
+        text user_agent
+        text ip_address
+        timestamp created_at
+        timestamp last_seen_at
+        timestamp expires_at
+        timestamp absolute_expires_at
+        timestamp revoked_at
+        string revoked_reason
+        timestamp reuse_detected_at
+    }
+
+    auth_tokens {
+        bigint id PK
+        bigint session_id FK
+        text token_hash UK
+        string token_type
+        int generation
+        timestamp created_at
+        timestamp expires_at
+        timestamp used_at
+        bigint replaced_by_token_id FK
+        timestamp reuse_grace_expires_at
+        timestamp revoked_at
+        string revoked_reason
+    }
+
+    auth_security_events {
+        bigint id PK
+        bigint user_id FK
+        bigint session_id FK
+        bigint token_id FK
+        string event_type
+        text ip_address
+        text user_agent
+        jsonb metadata
+        timestamp created_at
+    }
+
+    platforms {
+        bigint id PK
+        bigint owner_user_id FK
+        string name
+        string slug UK
+        text description
+        boolean is_public
+        string status
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    rbac_roles {
+        bigint id PK
+        string name
+        string code UK
+        string scope_type
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    rbac_permissions {
+        bigint id PK
+        string name
+        string code UK
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    rbac_role_permissions {
+        bigint id PK
+        bigint role_id FK
+        bigint permission_id FK
+        timestamp created_at
+    }
+
+    rbac_user_roles {
+        bigint id PK
+        bigint user_id FK
+        bigint role_id FK
+        timestamp created_at
+    }
+
+    platform_operators {
+        bigint id PK
+        bigint user_id FK
+        bigint platform_id FK
+        bigint role_id FK
+        timestamp created_at
+    }
+
+    users ||--o{ user_auth_providers : authenticates_with
+    users ||--o{ auth_sessions : signs_in_with
+    users ||--o{ auth_security_events : associated_with
+    users ||--o{ platforms : owns
+    users ||--o{ rbac_user_roles : has
+    users ||--o{ platform_operators : operates
+
+    auth_sessions ||--o{ auth_tokens : issues
+    auth_sessions ||--o{ auth_security_events : records
+    auth_tokens o|--o{ auth_tokens : replaces
+    auth_tokens ||--o{ auth_security_events : triggers
+
+    platforms ||--o{ platform_operators : has
+
+    rbac_roles ||--o{ rbac_user_roles : assigned_to
+    rbac_roles ||--o{ platform_operators : assigned_to
+    rbac_roles ||--o{ rbac_role_permissions : has
+
+    rbac_permissions ||--o{ rbac_role_permissions : included_in
+```
+
+### Authentication data lifecycle
+
+- Raw passwords are never stored. Password providers store Argon2id hashes.
+- Raw access and refresh tokens are returned only through HTTP-only cookies.
+- The database stores SHA-256 token hashes rather than raw tokens.
+- Refreshing creates a new access token and refresh token in one transaction.
+- A rotated refresh token points to its replacement and has a short race grace
+  period for concurrent browser requests.
+- Reuse outside the grace behavior revokes the session and records a security
+  event.
+- Logging out revokes the session and its active tokens.
+
+## Development
+
+### Backend checks
+
+Run from `backend` when Go is installed locally:
+
+```powershell
+go test ./...
+go vet ./...
+gofmt -w .
+```
+
+The backend currently has no automated test files, so `go test ./...` verifies
+compilation but not application behavior.
+
+### Frontend checks
+
+Run from `frontend` when Node.js dependencies are installed:
+
+```powershell
+npm run lint
+npm run build
+```
+
+Frontend code should follow the project conventions in
+[`frontend/AGENTS.md`](frontend/AGENTS.md).
+
+## Roadmap
+
+Near-term work includes:
+
+1. Add automated tests for passwords, sessions, token rotation, and handlers.
+2. Enforce account status and add authentication abuse protection.
+3. Build frontend registration, login, logout, and session restoration.
+4. Implement platform creation and management.
+5. Define membership tiers and subscription behavior.
+6. Select and integrate a payment provider.
+7. Add creator publishing and member-facing content.
+8. Define production deployment, monitoring, backups, and secret management.
