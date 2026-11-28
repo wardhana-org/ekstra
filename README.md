@@ -27,6 +27,32 @@ and role-based access control, together with an initial public homepage.
 
 ## Goals
 
+- Build a modern, professional, mobile-first platform where creators can
+  publish, manage, and monetize digital creative works.
+- Support multiple content formats, including videos, images, written content,
+  recipes, books, PDFs, and other downloadable files.
+- Make recurring memberships the primary monetization model so creators can
+  develop predictable and sustainable income.
+- Allow creators to supplement membership income by selling individual pieces
+  of content as one-time purchases.
+- Give creators control over their membership offerings, prices, benefits, and
+  content-access rules.
+- Give members a convenient way to discover creators, purchase content, manage
+  memberships, and access everything available to them.
+- Provide creators with understandable analytics for evaluating audience
+  growth, content performance, membership health, and revenue.
+- Serve independent creators through a deliberately single-owner Standard plan
+  in which only the platform owner can access creator-management tools.
+- Allow established creators to operate as professional teams through a higher
+  plan with invited operators, role management, granular permissions, audit
+  history, and more sophisticated analytics.
+- Preserve the platform owner's ultimate authority over ownership, payouts,
+  operator access, security, and other critical platform settings.
+- Protect creator ownership by treating purchases as access to or licences for
+  creative works unless a creator explicitly offers different terms.
+- Maintain secure accounts, content access, payments, sessions, and transparent
+  records of platform fees and creator earnings.
+
 ## Scope
 
 ## Non-goals
