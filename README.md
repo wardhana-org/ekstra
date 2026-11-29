@@ -110,6 +110,9 @@ HTTP route -> handler -> service -> repository -> PostgreSQL
 - Repositories own SQL queries and transactions.
 - Migrations are the source of truth for the database schema.
 
+The proposed end-to-end media pipeline is documented in
+[`VIDEO_UPLOAD_LIFECYCLE.md`](VIDEO_UPLOAD_LIFECYCLE.md).
+
 ## Repository structure
 
 ```text
