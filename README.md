@@ -262,6 +262,7 @@ Current migrations:
 | `000003` | Refresh-token lifecycle metadata and security events |
 | `000004` | Correct password and external-provider uniqueness rules |
 | `000005` | Creator content, media assets, access rules, memberships, offers, and tags |
+| `000006` | Enforce platform-wide IDR pricing using whole-rupiah amounts |
 
 ## Configuration
 
@@ -514,7 +515,7 @@ erDiagram
         string name
         string slug
         text description
-        bigint price_minor
+        bigint price_amount
         string currency
         string billing_interval
         int billing_interval_count
@@ -545,7 +546,7 @@ erDiagram
         bigint id PK
         bigint content_id FK
         bigint created_by_user_id FK
-        bigint price_minor
+        bigint price_amount
         string currency
         string status
         int access_duration_days
@@ -609,6 +610,15 @@ erDiagram
     contents ||--o{ content_tags : tagged_with
     tags ||--o{ content_tags : assigned_as
 ```
+
+### Pricing currency
+
+Ekstra prices are denominated exclusively in Indonesian rupiah (`IDR`). Creators
+choose the numerical price but cannot select a currency. `price_amount` stores a
+whole-rupiah integer without a decimal component, so `50000` represents
+`Rp50.000`. Membership tiers and individual content offers retain the fixed
+`currency` field so monetary records remain explicit, while the database defaults
+and constrains it to `IDR`.
 
 ### Authentication data lifecycle
 
