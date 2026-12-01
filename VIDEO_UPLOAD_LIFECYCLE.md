@@ -17,10 +17,12 @@ sequenceDiagram
     participant Q as RabbitMQ
     participant W as FFmpeg Worker
 
+    Note over A,S: Storage lookups return FOUND or VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN<br/>UNKNOWN never proves absence or authorizes deletion
+
     Note over C,S: A. Initialize upload
 
     C->>A: POST /platforms/{platformId}/uploads
-    Note right of C: Filename, size, type,<br/>fingerprint, checksum,<br/>idempotency key
+    Note right of C: Filename, size, type,<br/>resume fingerprint inputs,<br/>idempotency key
 
     A->>A: Authenticate creator session
     A->>D: Load platform ownership and permissions
@@ -34,7 +36,6 @@ sequenceDiagram
         alt Invalid file or quota exceeded
             A-->>C: 413 or 422
         else Request valid
-            A->>A: Generate deterministic private object key
             A->>A: Hash initialization request
             A->>D: Reserve or load initialization
             Note right of D: Unique platform ID<br/>+ idempotency key<br/>+ request hash
@@ -49,15 +50,20 @@ sequenceDiagram
                 D-->>A: Initialization already in progress
                 A-->>C: 202 Initialization pending
             else New or retryable initialization claimed
-                D-->>A: Internal upload ID and initialization lease
-                Note over A,D: The same idempotency key may retry<br/>INITIALIZING_RETRYABLE sessions
+                D-->>A: Media ID, upload ID,<br/>and initialization lease
+                A->>A: Generate unique initialization attempt ID
+                A->>A: Build attempt-specific private object key
+                Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
+                A->>D: Record attempt ID and object key under lease
+                D-->>A: Initialization attempt reserved
+                Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
 
                 A->>S: CreateMultipartUpload
-                Note right of A: Object key and<br/>checksum algorithm
+                Note right of A: Attempt-specific object key<br/>and configured checksum algorithm
 
-                alt S3 initialization fails transiently
-                    S-->>A: Initialization error
-                    A->>D: Mark INITIALIZING_RETRYABLE<br/>and release initialization lease
+                alt S3 initialization fails or outcome is unknown
+                    S-->>A: Retryable or ambiguous result
+                    A->>D: Preserve attempt for reconciliation<br/>mark INITIALIZING_RETRYABLE<br/>and release initialization lease
                     A-->>C: Retry with the same idempotency key
                 else S3 initialization fails permanently
                     S-->>A: Non-retryable initialization error
@@ -66,25 +72,37 @@ sequenceDiagram
                 else S3 upload created
                     S-->>A: Exact S3 UploadId
 
-                    A->>D: Save exact UploadId and mark UPLOADING
+                    A->>D: Save exact attempt ID, object key,<br/>UploadId and mark UPLOADING
 
-                    alt Database update succeeds
+                    alt Database acknowledges update
                         D-->>A: Session UPLOADING
                         A-->>C: Upload ID, part size, expiry
-                    else Database update fails
-                        D-->>A: Save failed
-                        A->>S: Best-effort abort exact UploadId
+                    else Database response is absent or ambiguous
+                        D-->>A: Commit outcome unknown
+                        A->>D: Reread reservation by upload ID<br/>and initialization attempt ID
 
-                        alt Exact multipart upload aborted
-                            S-->>A: Abort confirmed
-                            A->>D: Best-effort mark INITIALIZING_RETRYABLE
-                        else Abort fails or response is unknown
-                            S-->>A: Cleanup unresolved
-                            Note over A,S: Never associate an UploadId<br/>using object key alone
-                            A->>D: Best-effort mark cleanup pending
+                        alt PostgreSQL stores the exact UploadId
+                            D-->>A: Session UPLOADING
+                            A-->>C: Upload ID, part size, expiry
+                        else PostgreSQL confirms UploadId was not recorded
+                            D-->>A: Attempt has no UploadId
+                            A->>S: Abort this exact UploadId
+
+                            alt Abort is definitively confirmed
+                                S-->>A: Multipart upload absent
+                                A->>D: Mark INITIALIZING_RETRYABLE<br/>and release lease
+                            else Abort outcome is unknown
+                                S-->>A: Cleanup unresolved
+                                A->>D: Mark INITIALIZING_RETRYABLE<br/>with cleanup pending
+                            end
+
+                            A-->>C: Retry with the same idempotency key
+                        else PostgreSQL reread is unavailable
+                            D-->>A: Reservation state unknown
+                            Note over A,S: Preserve the S3 upload<br/>Do not abort or guess
+                            A->>D: Best-effort flag for reconciliation
+                            A-->>C: 202 Initialization pending
                         end
-
-                        A-->>C: Retry with the same idempotency key
                     end
                 end
             end
@@ -112,11 +130,11 @@ sequenceDiagram
             A-->>C: Short-lived signed PUT URLs
 
             loop Each part, possibly in parallel
-                C->>S: PUT part with part checksum
+                C->>S: PUT part with provider-supported checksum
 
                 alt Part accepted
-                    S-->>C: ETag and checksum
-                    Note over C: Store part number,<br/>ETag and checksum locally
+                    S-->>C: ETag and checksum result
+                    Note over C: Store part number, opaque ETag,<br/>and checksum locally
                 else Signed URL expired
                     S-->>C: 403 Expired signature
                     C->>A: Request replacement URL
@@ -145,11 +163,12 @@ sequenceDiagram
         Note over C: Creator selects original file again
 
         C->>A: POST /uploads/{uploadId}/resume
-        Note right of C: Filename, size,<br/>modified time, fingerprint
+        Note right of C: Size, lastModified and sampled SHA-256<br/>from beginning, middle and end<br/>Filename is informational
 
         A->>D: Load stored fingerprint and session
         D-->>A: Fingerprint, key, UploadId, part size
-        A->>A: Compare selected file with original
+        A->>A: Compare resume fingerprint<br/>with the stored fingerprint
+        Note over A: Fingerprint prevents accidental mismatch<br/>It is not an integrity guarantee
 
         alt Selected file does not match
             A-->>C: 409 File does not match upload
@@ -170,8 +189,8 @@ sequenceDiagram
             A-->>C: New signed URLs
 
             loop Each missing part
-                C->>S: PUT missing part with checksum
-                S-->>C: ETag and checksum
+                C->>S: PUT missing part with<br/>provider-supported checksum
+                S-->>C: Opaque ETag and checksum result
             end
         end
     end
@@ -187,22 +206,20 @@ sequenceDiagram
         alt Transition accepted
             D-->>A: Session reserved for cancellation
             A->>S: Abort exact UploadId
+            S-->>A: Abort response
+            A->>S: Inspect exact multipart UploadId
 
-            alt Abort request succeeds
-                S-->>A: Abort accepted
-                A->>S: Verify multipart session is absent
-
-                alt Multipart session is absent
-                    S-->>A: Cleanup verified
-                    A->>D: Mark ABORTED<br/>and cleanup_pending = false
-                    A-->>C: Upload cancelled
-                else In-flight parts or session remain
-                    S-->>A: Cleanup still required
-                    A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
-                    A-->>C: Cancellation accepted
-                end
-            else Abort fails or response is unknown
-                S-->>A: Cleanup unresolved
+            alt CONFIRMED_NOT_FOUND
+                S-->>A: Multipart upload definitively absent
+                A->>D: Mark ABORTED<br/>and cleanup_pending = false
+                A-->>C: Upload cancelled
+            else VERIFIED_EXISTS
+                S-->>A: Multipart upload still exists
+                A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
+                A-->>C: Cancellation accepted
+            else UNKNOWN
+                S-->>A: Storage result is inconclusive
+                Note over A,S: Do not infer absence or delete<br/>from an unknown result
                 A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
                 A-->>C: Cancellation accepted
             end
@@ -229,13 +246,16 @@ sequenceDiagram
                 D-->>A: Session reserved for expiration
                 A->>S: Abort exact UploadId
                 S-->>A: Abort result
-                A->>S: Verify multipart session is absent
+                A->>S: Inspect exact multipart UploadId
 
-                alt Cleanup verified
-                    S-->>A: Multipart session absent
+                alt CONFIRMED_NOT_FOUND
+                    S-->>A: Multipart upload definitively absent
                     A->>D: Mark EXPIRED<br/>and cleanup_pending = false
-                else Cleanup incomplete
-                    S-->>A: Multipart session may remain
+                else VERIFIED_EXISTS
+                    S-->>A: Multipart upload still exists
+                    A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
+                else UNKNOWN
+                    S-->>A: Storage result is inconclusive
                     A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
                 end
             else State changed concurrently
@@ -247,7 +267,7 @@ sequenceDiagram
     Note over C,S: E. Complete, recover, and verify upload
 
     C->>A: POST /uploads/{uploadId}/complete
-    Note right of C: Ordered part numbers,<br/>ETags and full checksum
+    Note right of C: Ordered part numbers,<br/>opaque ETags and part checksums
 
     A->>A: Authenticate creator
     A->>D: Authorize and claim completion attempt
@@ -263,79 +283,109 @@ sequenceDiagram
         A-->>C: 202 Completion pending
     else Completion claim acquired
         A->>S: Read final object attributes
+        S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
 
-        alt Verified final object already exists
-            S-->>A: Size, type and checksum
-            Note over A,S: Previous S3 completion succeeded<br/>but database update did not
+        alt FOUND
+            A->>A: Verify size, media metadata,<br/>and provider checksum
 
-            A->>D: Recover upload, job, and outbox transaction
-            Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Job created once<br/>Outbox event created once
+            alt Verification is VALID
+                Note over A,S: Previous S3 completion succeeded<br/>but database update did not
+                A->>D: Recover upload, job, and outbox transaction
+                Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Job created once<br/>Outbox event created once
 
-            alt Recovery transaction succeeds
-                D-->>A: Recovery committed
-                A-->>C: 202 Media QUEUED
-            else Recovery transaction fails
-                D-->>A: Commit failed
-                Note over A,D: Object remains safe in S3<br/>reconciliation will retry
-                A-->>C: 503 Retry completion request
+                alt Recovery transaction succeeds
+                    D-->>A: Recovery committed
+                    A-->>C: 202 Media QUEUED
+                else Recovery transaction fails
+                    D-->>A: Commit failed
+                    Note over A,D: Object remains safe in S3<br/>reconciliation will retry
+                    A-->>C: 503 Retry completion request
+                end
+            else Verification is INVALID
+                A->>S: Delete positively identified invalid object
+                A->>D: Mark upload and media FAILED
+                A-->>C: Upload verification failed
+            else Verification is UNKNOWN
+                A->>D: Keep COMPLETING and schedule reconciliation
+                Note over A,S: Do not delete when verification<br/>is inconclusive
+                A-->>C: 202 Completion pending
             end
-        else Final object does not exist
-            S-->>A: Object not found
+        else CONFIRMED_NOT_FOUND
+            Note over A,S: Only a definitive absence permits<br/>inspection of the multipart upload
 
             loop Until every ListParts page is read
                 A->>S: ListParts with continuation marker
-                S-->>A: Part page and next marker
+                S-->>A: VERIFIED_EXISTS page,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
             end
 
-            A->>A: Validate part count, order,<br/>ETags and checksums
+            alt Multipart lookup is UNKNOWN
+                A->>D: Keep COMPLETING and schedule reconciliation
+                A-->>C: 202 Completion pending
+            else Multipart upload is CONFIRMED_NOT_FOUND
+                A->>D: Mark FAILED with storage-state error
+                A-->>C: Upload state could not be recovered
+            else Multipart upload is VERIFIED_EXISTS
+                A->>A: Validate part count, order,<br/>opaque ETags and checksums
 
-            alt Parts missing or invalid
-                A->>D: Guarded return to UPLOADING
-                A-->>C: Missing or invalid parts
-            else Parts valid
-                A->>S: CompleteMultipartUpload
-                S-->>A: Completion response
+                alt Parts missing or invalid
+                    A->>D: Guarded return to UPLOADING
+                    A-->>C: Missing or invalid parts
+                else Parts valid
+                    A->>S: CompleteMultipartUpload
+                    S-->>A: Completion response
 
-                Note over A: Parse response body<br/>do not trust HTTP status alone
+                    Note over A: Parse response body<br/>do not trust HTTP status alone
 
-                A->>S: Read final object attributes
-                S-->>A: Existence, size, type and checksum
+                    A->>S: Read final object attributes
+                    S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
 
-                alt Final object exists and verifies
-                    A->>D: Commit upload, job, and outbox
-                    Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Unique job ID<br/>Unique outbox event
+                    alt FOUND and verification is VALID
+                        A->>A: Verify size, media metadata,<br/>and provider checksum
+                        A->>D: Commit upload, job, and outbox
+                        Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Unique job ID<br/>Unique outbox event
 
-                    alt Transaction succeeds
-                        D-->>A: Transaction committed
-                        A-->>C: 202 Media QUEUED
-                    else Transaction fails after S3 success
-                        D-->>A: Commit failed
-                        Note over A,D: Session remains COMPLETING<br/>object recovered on retry
-                        A-->>C: 503 Retry completion request
+                        alt Transaction succeeds
+                            D-->>A: Transaction committed
+                            A-->>C: 202 Media QUEUED
+                        else Transaction fails after S3 success
+                            D-->>A: Commit failed
+                            Note over A,D: Session remains COMPLETING<br/>object recovered on retry
+                            A-->>C: 503 Retry completion request
+                        end
+                    else FOUND and verification is INVALID
+                        A->>S: Delete positively identified invalid object
+                        A->>D: Mark upload and media FAILED
+                        A-->>C: Upload verification failed
+                    else CONFIRMED_NOT_FOUND
+                        A->>S: Inspect exact multipart UploadId
+                        S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
+                        A->>D: Keep COMPLETING and schedule reconciliation
+                        A-->>C: 202 Completion pending
+                    else Lookup or verification is UNKNOWN
+                        A->>D: Keep COMPLETING and schedule reconciliation
+                        Note over A,S: Do not inspect or delete<br/>after an unknown result
+                        A-->>C: 202 Completion pending
                     end
-                else Final object exists but fails verification
-                    A->>S: Delete invalid final object
-                    A->>D: Mark upload and media FAILED
-                    A-->>C: Upload verification failed
-                else Completion result is ambiguous
-                    A->>D: Keep COMPLETING and flag reconciliation
-                    A-->>C: 202 Completion pending
                 end
             end
+        else UNKNOWN
+            A->>D: Keep COMPLETING and schedule reconciliation
+            Note over A,S: Do not inspect multipart state<br/>or delete any object
+            A-->>C: 202 Completion pending
         end
     end
 
     Note over D,Q: F. Dispatch processing job through transactional outbox
 
-    loop Each publishable outbox event
-        O->>D: Claim event with dispatcher lease
+    loop Each due publishable outbox event
+        O->>D: Claim event with dispatcher lease<br/>where available_at is at or before database time
         D-->>O: Event ID, job ID and payload
 
-        O->>Q: Publish persistent processing message
-        Note right of O: Durable queue,<br/>stable event and job IDs
+        O->>Q: Publish persistent message with mandatory routing
+        Note over O,Q: Durable exchange and queue<br/>Explicit routing key and binding<br/>Stable event ID and job ID
 
-        alt RabbitMQ confirms publication
-            Q-->>O: Publisher confirm
+        alt Positive publisher confirm and no mandatory return
+            Q-->>O: ACK and routing outcome accepted
 
             O->>D: Mark event PUBLISHED
 
@@ -344,8 +394,14 @@ sequenceDiagram
             else Published state saved
                 D-->>O: Event PUBLISHED
             end
-        else NACK, timeout, or unroutable message
-            Q-->>O: Publication not confirmed
+        else Mandatory return reports unroutable message
+            Q-->>O: Returned message
+            O->>D: Release lease and schedule retry
+        else Publisher sends NACK
+            Q-->>O: Publication rejected
+            O->>D: Release lease and schedule retry
+        else Confirm timeout or connection loss
+            Q-->>O: Publication outcome unknown
             O->>D: Release lease and schedule retry
         end
     end
@@ -370,101 +426,114 @@ sequenceDiagram
         Note right of D: Attempt ID<br/>Lease version<br/>Lease owner<br/>Lease expiry<br/>Attempt count
         Note over W,Q: Processing durations are measured<br/>before final timeout values are chosen
 
-        W->>D: Progress = INSPECTING
-        W->>S: Read private original video
-        S-->>W: Source video stream
+        par Independent lease-renewal routine
+            W->>W: Start renewal immediately after claim
+            Note right of W: Renew at a configured fraction<br/>of the lease duration
 
-        W->>W: Inspect source with ffprobe
-        Note right of W: Container, codecs, duration,<br/>dimensions, frame rate and audio
+            loop Until the processing attempt ends
+                W->>D: Renew using job ID, attempt ID,<br/>and lease version
 
-        alt Source corrupt, unsupported, or over limits
-            W->>D: Conditionally mark FAILED
-            Note right of D: Require current attempt ID<br/>and lease version
-
-            alt Worker still owns lease
-                D-->>W: Permanent failure committed
-                W->>Q: ACK permanent failure
-            else Worker lease is stale
-                D-->>W: Update rejected
-                W->>Q: ACK stale attempt
-            end
-        else Source accepted
-            W->>D: Save source metadata using lease version
-            D-->>W: Source metadata stored
-
-            Note over W,S: H. Transcode and generate attempt-specific outputs
-
-            W->>D: Progress = TRANSCODING
-            W->>W: Select output renditions
-            W->>W: Transcode video and audio
-            W->>W: Generate HLS master playlist
-            W->>W: Generate rendition playlists
-            W->>W: Generate poster and thumbnails
-
-            loop Periodically during long processing
-                W->>D: Renew lease and write coarse progress
-
-                alt Lease renewal accepted
+                alt Renewal accepted
                     D-->>W: Lease extended
-                else Attempt is stale
-                    D-->>W: Renewal rejected
-                    Note over W: Stop processing<br/>do not commit output
+                else Transient failure and retry budget remains
+                    D-->>W: Renewal outcome inconclusive
+                    W->>W: Retry renewal with bounded backoff
+                else Ownership cannot be reconfirmed after retries
+                    D-->>W: Renewal rejected or unavailable
+                    W->>W: Cancel processing context
+                    Note over W: Stop FFmpeg and S3 output operations<br/>Do not commit terminal state or schedule retry
                 end
             end
+            W->>W: Stop renewal when attempt context ends
+        and Fenced processing attempt
+            Note over W,D: Every progress and terminal write<br/>requires the current attempt ID and lease version
+            W->>D: Progress = INSPECTING
+            W->>S: Read private original video
+            S-->>W: Source video stream
+            W->>W: Calculate canonical SHA-256 while reading
+            W->>D: Save canonical checksum using lease version
 
-            W->>D: Progress = UPLOADING_OUTPUTS
+            W->>W: Inspect source with ffprobe
+            Note right of W: Integrity hashing is separate from ffprobe<br/>Container, codecs, duration,<br/>dimensions, frame rate and audio
 
-            loop Each required rendition or artifact
-                W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
+            alt Source corrupt, unsupported, or over limits
+                W->>D: Conditionally mark FAILED
+                Note right of D: Require current attempt ID<br/>and lease version
 
-                alt Artifact stored
-                    S-->>W: Upload successful
-                else Storage failure
-                    S-->>W: Upload error
-                    Note over W: Required output incomplete
+                alt Worker still owns lease
+                    D-->>W: Permanent failure committed
+                    W->>Q: ACK permanent failure
+                else Worker lease is stale
+                    D-->>W: Update rejected
+                    W->>Q: ACK stale attempt
                 end
-            end
+            else Source accepted
+                W->>D: Save source metadata using lease version
+                D-->>W: Source metadata stored
 
-            W->>D: Progress = VERIFYING_OUTPUTS
-            W->>S: Verify attempt output inventory
-            S-->>W: Playlists, segments, poster,<br/>thumbnails and metadata
+                Note over W,S: H. Transcode and generate attempt-specific outputs
 
-            W->>W: Validate HLS manifests and references
+                W->>D: Progress = TRANSCODING
+                W->>W: Select output renditions
+                W->>W: Transcode video and audio
+                W->>W: Generate HLS master playlist
+                W->>W: Generate rendition playlists
+                W->>W: Generate poster and thumbnails
 
-            alt All required outputs verify
-                W->>D: Progress = FINALIZING
+                W->>D: Progress = UPLOADING_OUTPUTS
 
-                W->>D: Commit active version and READY
-                Note right of D: Require current attempt ID<br/>and lease version<br/>Save attempt prefix<br/>and output metadata
+                loop Each required rendition or artifact
+                    W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
 
-                alt Current attempt owns lease
-                    D-->>W: READY committed
-                    W->>Q: ACK completed job
-                else Attempt lost lease
-                    D-->>W: READY rejected by fencing
-                    W->>S: Leave stale attempt for cleanup
-                    W->>Q: ACK stale delivery
+                    alt Artifact stored
+                        S-->>W: Upload successful
+                    else Storage failure
+                        S-->>W: Upload error
+                        Note over W: Required output incomplete
+                    end
                 end
-            else Processing or storage failure
-                W->>D: Resolve failure using attempt ID<br/>and lease version
-                Note right of D: Attempt counter is not<br/>incremented while scheduling retry
 
-                alt Worker no longer owns lease
-                    D-->>W: Failure update rejected by fencing
-                    Note over W: Stop without changing job state<br/>or scheduling a retry
-                    W->>S: Leave stale attempt for cleanup
-                    W->>Q: ACK stale delivery
-                else Current attempt and retries remain
-                    D-->>W: Commit RETRYING, next-attempt time<br/>and retry outbox event atomically
-                    W->>Q: ACK original delivery
-                    Note over O,Q: Dispatcher publishes retry later<br/>Next claim increments attempt count
-                else Current attempt and retry limit exhausted
-                    D-->>W: Commit FAILED using current fencing values
-                    W->>Q: Reject without requeue
-                    Note over Q: RabbitMQ routes message<br/>to dead-letter queue
-                else Database transaction fails
-                    D-->>W: Failure outcome is not durable
-                    W->>Q: Do not ACK and allow redelivery
+                W->>D: Progress = VERIFYING_OUTPUTS
+                W->>S: Verify attempt output inventory
+                S-->>W: FOUND inventory,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
+
+                W->>W: Validate HLS manifests and references
+
+                alt Inventory FOUND and all required outputs verify
+                    W->>D: Progress = FINALIZING
+
+                    W->>D: Commit active version and READY
+                    Note right of D: Require current attempt ID<br/>and lease version<br/>Save attempt prefix<br/>and output metadata
+
+                    alt Current attempt owns lease
+                        D-->>W: READY committed
+                        W->>Q: ACK completed job
+                    else Attempt lost lease
+                        D-->>W: READY rejected by fencing
+                        W->>S: Leave stale attempt for cleanup
+                        W->>Q: ACK stale delivery
+                    end
+                else Output absent, invalid, or lookup UNKNOWN
+                    W->>D: Resolve failure using attempt ID<br/>and lease version
+                    Note right of D: Attempt counter is not<br/>incremented while scheduling retry
+
+                    alt Worker no longer owns lease
+                        D-->>W: Failure update rejected by fencing
+                        Note over W: Stop without changing job state<br/>or scheduling a retry
+                        W->>S: Leave stale attempt for cleanup
+                        W->>Q: ACK stale delivery
+                    else Current attempt and retries remain
+                        D-->>W: Commit RETRYING, next-attempt time<br/>and retry outbox event atomically
+                        W->>Q: ACK original delivery
+                        Note over O,Q: Dispatcher publishes retry later<br/>Next claim increments attempt count
+                    else Current attempt and retry limit exhausted
+                        D-->>W: Commit FAILED using current fencing values
+                        W->>Q: Reject without requeue
+                        Note over Q: RabbitMQ routes message<br/>to dead-letter queue
+                    else Database transaction fails
+                        D-->>W: Failure outcome is not durable
+                        W->>Q: Do not ACK and allow redelivery
+                    end
                 end
             end
         end
@@ -509,35 +578,43 @@ sequenceDiagram
 
     Note over A,S: K. Scheduled upload reconciliation — independent workflow
 
-    A->>D: Find stale INITIALIZING<br/>and INITIALIZING_RETRYABLE sessions
-    D-->>A: Initialization candidates
+    A->>D: Find initialization reservations<br/>whose leases have expired
+    D-->>A: Expired initialization attempts only
+    Note over A,D: Active initialization leases<br/>are never cleanup candidates
 
-    loop Each stale initialization
+    loop Each expired initialization attempt
         alt Database stores an exact UploadId
             A->>S: Inspect exact UploadId
+            S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
 
-            alt Exact multipart upload exists
-                S-->>A: Exact UploadId is active
+            alt VERIFIED_EXISTS
                 A->>D: Recover session and mark UPLOADING
-            else Exact multipart upload is absent
-                S-->>A: UploadId not found
+            else CONFIRMED_NOT_FOUND
                 A->>D: Mark INITIALIZING_RETRYABLE
+            else UNKNOWN
+                Note over A,S: Preserve the recoverable state<br/>and do not abort
+                A->>D: Retain for reconciliation retry
             end
         else Database has no UploadId
-            A->>S: List multipart sessions for object key
-            S-->>A: Zero, one, or multiple UploadIds
+            A->>S: List multipart sessions for the<br/>attempt-specific object key
+            S-->>A: VERIFIED_EXISTS list,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
 
-            alt No multipart sessions exist
+            alt CONFIRMED_NOT_FOUND
                 A->>D: Mark INITIALIZING_RETRYABLE
-            else Unassociated multipart sessions exist
+            else UNKNOWN
+                Note over A,S: Do not infer absence<br/>or delete anything
+                A->>D: Retain for reconciliation retry
+            else VERIFIED_EXISTS with orphan UploadIds
                 Note over A,S: Never choose one and associate it<br/>using the object key alone
 
                 loop Each unassociated UploadId
                     A->>S: Abort exact orphaned UploadId
-                    S-->>A: Abort result
+                    S-->>A: Abort response
+                    A->>S: Inspect that exact UploadId
+                    S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
                 end
 
-                A->>D: Mark INITIALIZING_RETRYABLE<br/>and record orphan cleanup result
+                A->>D: Mark INITIALIZING_RETRYABLE<br/>and retain cleanup pending as needed
             end
         end
     end
@@ -547,20 +624,34 @@ sequenceDiagram
 
     loop Each stale completion
         A->>S: Read final object attributes
+        S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
 
-        alt Valid final object exists
-            S-->>A: Verified object
-            A->>D: Recover UPLOADED, job and outbox
-        else Final object absent and multipart exists
-            S-->>A: Multipart session available
-            A->>D: Return to recoverable completion state
-        else Final object absent and multipart unavailable
-            S-->>A: No recoverable S3 state
-            A->>D: Mark FAILED for investigation
-        else Final object invalid
-            S-->>A: Verification mismatch
-            A->>S: Delete invalid object
-            A->>D: Mark FAILED
+        alt FOUND
+            A->>A: Verify size, media metadata,<br/>and provider checksum
+
+            alt Verification is VALID
+                A->>D: Recover UPLOADED, job and outbox
+            else Verification is INVALID
+                A->>S: Delete positively identified invalid object
+                S-->>A: Deletion response
+                A->>D: Mark FAILED<br/>and retain cleanup pending as needed
+            else Verification is UNKNOWN
+                A->>D: Keep COMPLETING and retry reconciliation
+            end
+        else CONFIRMED_NOT_FOUND
+            A->>S: Inspect exact multipart UploadId
+            S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
+
+            alt VERIFIED_EXISTS
+                A->>D: Keep recoverable completion state
+            else CONFIRMED_NOT_FOUND
+                A->>D: Mark FAILED for investigation
+            else UNKNOWN
+                A->>D: Keep COMPLETING and retry reconciliation
+            end
+        else UNKNOWN
+            Note over A,S: Do not inspect multipart state<br/>or delete any object
+            A->>D: Keep COMPLETING and retry reconciliation
         end
     end
 
@@ -579,8 +670,15 @@ sequenceDiagram
 
     loop Each abandoned attempt
         A->>S: Delete attempt-specific objects
-        S-->>A: Cleanup result
-        A->>D: Record cleanup result
+        S-->>A: Deletion response
+        A->>S: Inspect exact attempt prefix
+        S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
+
+        alt CONFIRMED_NOT_FOUND
+            A->>D: Record cleanup complete
+        else VERIFIED_EXISTS or UNKNOWN
+            A->>D: Keep cleanup pending
+        end
     end
 
     A->>D: Find sessions with cleanup_pending
@@ -590,13 +688,15 @@ sequenceDiagram
     loop Each cleanup-pending session
         A->>S: Abort exact UploadId
         S-->>A: Abort result
-        A->>S: Verify multipart session is absent
+        A->>S: Inspect exact multipart UploadId
+        S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
 
-        alt Multipart session is absent
-            S-->>A: Cleanup verified
+        alt CONFIRMED_NOT_FOUND
             A->>D: Clear cleanup_pending and<br/>mark ABORTED or EXPIRED
-        else In-flight parts or session remain
-            S-->>A: Additional cleanup required
+        else VERIFIED_EXISTS
+            A->>D: Keep cleanup_pending = true
+        else UNKNOWN
+            Note over A,S: Never treat an unknown result<br/>as proof of deletion
             A->>D: Keep cleanup_pending = true
         end
     end
@@ -613,3 +713,16 @@ sequenceDiagram
 The lifecycle ends when the creator publishes the processed video and scheduled
 recovery has a path for every incomplete state. Member entitlement checks and
 HLS playback belong to the separate video-delivery lifecycle.
+
+## Deferred configuration choices
+
+The architecture fixes the checksum responsibilities without prematurely tying
+them to one S3-compatible provider. Before implementation, select and document:
+
+- the provider-supported multipart checksum algorithm and capabilities;
+- the byte ranges and sample size used by the browser resume fingerprint;
+- lease durations and renewal intervals based on measured processing times; and
+- RabbitMQ exchange, queue, and routing-key names.
+
+Multipart ETags remain opaque identifiers. The worker-calculated SHA-256 is the
+canonical full-object integrity value, while `ffprobe` validates media structure.
