@@ -429,12 +429,153 @@ erDiagram
         timestamp created_at
     }
 
+    contents {
+        bigint id PK
+        bigint platform_id FK
+        bigint created_by_user_id FK
+        bigint updated_by_user_id FK
+        string content_type
+        string title
+        string slug
+        text summary
+        string status
+        timestamp scheduled_for
+        timestamp published_at
+        timestamp archived_at
+        bigint version
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    content_bodies {
+        bigint id PK
+        bigint content_id FK, UK
+        string body_format
+        text body_text
+        jsonb body_json
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    media_assets {
+        bigint id PK
+        bigint platform_id FK
+        bigint uploaded_by_user_id FK
+        string media_kind
+        string original_filename
+        string mime_type
+        bigint byte_size
+        string status
+        string storage_provider
+        string storage_bucket
+        text original_object_key UK
+        string provider_checksum_algorithm
+        text provider_checksum
+        string sha256_checksum
+        int width
+        int height
+        bigint duration_ms
+        int page_count
+        jsonb metadata
+        string failure_code
+        timestamp ready_at
+        timestamp deleted_at
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    content_assets {
+        bigint id PK
+        bigint content_id FK
+        bigint media_asset_id FK
+        string asset_role
+        int sort_order
+        boolean is_required
+        text caption
+        text alt_text
+        timestamp created_at
+    }
+
+    content_access_policies {
+        bigint id PK
+        bigint content_id FK, UK
+        string access_mode
+        string membership_scope
+        string preview_mode
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    membership_tiers {
+        bigint id PK
+        bigint platform_id FK
+        string name
+        string slug
+        text description
+        bigint price_minor
+        string currency
+        string billing_interval
+        int billing_interval_count
+        string status
+        int sort_order
+        timestamp created_at
+        timestamp updated_at
+        timestamp archived_at
+    }
+
+    membership_tier_benefits {
+        bigint id PK
+        bigint membership_tier_id FK
+        text description
+        int sort_order
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    content_membership_tiers {
+        bigint content_id PK, FK
+        bigint membership_tier_id PK, FK
+        timestamp created_at
+    }
+
+    content_offers {
+        bigint id PK
+        bigint content_id FK
+        bigint created_by_user_id FK
+        bigint price_minor
+        string currency
+        string status
+        int access_duration_days
+        timestamp sale_starts_at
+        timestamp sale_ends_at
+        timestamp created_at
+        timestamp updated_at
+        timestamp archived_at
+    }
+
+    tags {
+        bigint id PK
+        bigint platform_id FK
+        string name
+        string slug
+        timestamp created_at
+    }
+
+    content_tags {
+        bigint content_id PK, FK
+        bigint tag_id PK, FK
+        timestamp created_at
+    }
+
     users ||--o{ user_auth_providers : authenticates_with
     users ||--o{ auth_sessions : signs_in_with
     users ||--o{ auth_security_events : associated_with
     users ||--o{ platforms : owns
     users ||--o{ rbac_user_roles : has
     users ||--o{ platform_operators : operates
+    users ||--o{ contents : creates
+    users ||--o{ media_assets : uploads
+    users ||--o{ content_offers : configures
 
     auth_sessions ||--o{ auth_tokens : issues
     auth_sessions ||--o{ auth_security_events : records
@@ -442,12 +583,27 @@ erDiagram
     auth_tokens ||--o{ auth_security_events : triggers
 
     platforms ||--o{ platform_operators : has
+    platforms ||--o{ contents : owns
+    platforms ||--o{ media_assets : owns
+    platforms ||--o{ membership_tiers : offers
+    platforms ||--o{ tags : defines
 
     rbac_roles ||--o{ rbac_user_roles : assigned_to
     rbac_roles ||--o{ platform_operators : assigned_to
     rbac_roles ||--o{ rbac_role_permissions : has
 
     rbac_permissions ||--o{ rbac_role_permissions : included_in
+
+    contents ||--o| content_bodies : has
+    contents ||--o{ content_assets : includes
+    media_assets ||--o{ content_assets : attached_as
+    contents ||--|| content_access_policies : governed_by
+    contents ||--o{ content_membership_tiers : grants
+    membership_tiers ||--o{ content_membership_tiers : unlocks
+    membership_tiers ||--o{ membership_tier_benefits : lists
+    contents ||--o{ content_offers : sold_through
+    contents ||--o{ content_tags : tagged_with
+    tags ||--o{ content_tags : assigned_as
 ```
 
 ### Authentication data lifecycle
