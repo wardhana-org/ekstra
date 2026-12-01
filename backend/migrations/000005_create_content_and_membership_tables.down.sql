@@ -1,0 +1,11 @@
+DROP TABLE IF EXISTS content_tags;
+DROP TABLE IF EXISTS tags;
+DROP TABLE IF EXISTS content_offers;
+DROP TABLE IF EXISTS content_membership_tiers;
+DROP TABLE IF EXISTS membership_tier_benefits;
+DROP TABLE IF EXISTS membership_tiers;
+DROP TABLE IF EXISTS content_access_policies;
+DROP TABLE IF EXISTS content_assets;
+DROP TABLE IF EXISTS media_assets;
+DROP TABLE IF EXISTS content_bodies;
+DROP TABLE IF EXISTS contents;

@@ -261,6 +261,7 @@ Current migrations:
 | `000002` | Authentication sessions and tokens |
 | `000003` | Refresh-token lifecycle metadata and security events |
 | `000004` | Correct password and external-provider uniqueness rules |
+| `000005` | Creator content, media assets, access rules, memberships, offers, and tags |
 
 ## Configuration
 
@@ -486,6 +487,7 @@ erDiagram
 
     content_assets {
         bigint id PK
+        bigint platform_id FK
         bigint content_id FK
         bigint media_asset_id FK
         string asset_role
@@ -533,6 +535,7 @@ erDiagram
     }
 
     content_membership_tiers {
+        bigint platform_id FK
         bigint content_id PK, FK
         bigint membership_tier_id PK, FK
         timestamp created_at
@@ -562,6 +565,7 @@ erDiagram
     }
 
     content_tags {
+        bigint platform_id FK
         bigint content_id PK, FK
         bigint tag_id PK, FK
         timestamp created_at
