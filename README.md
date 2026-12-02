@@ -111,7 +111,7 @@ HTTP route -> handler -> service -> repository -> PostgreSQL
 - Migrations are the source of truth for the database schema.
 
 The proposed end-to-end media pipeline is documented in
-[`VIDEO_UPLOAD_LIFECYCLE.md`](VIDEO_UPLOAD_LIFECYCLE.md).
+[`VIDEO_UPLOAD_LIFECYCLE.md`](video-upload-lifecycle/VIDEO_UPLOAD_LIFECYCLE.md).
 
 ## Repository structure
 
