@@ -58,23 +58,38 @@ if (stack.length !== 1 || titles.size !== 12) throw new Error('Unbalanced contro
 
 const groups = new Map(['RULES', ...titles.keys()].map(key => [key, []]));
 const edges = [];
+const edgeTargets = [];
 const covered = new Set();
 const sourceNodes = new Map();
 const emittedControls = new Map();
 const metadata = new Map();
 const inlineNotes = new Map();
 const shortActors = new Map([['C', 'Browser'], ['A', 'API'], ['D', 'DB'], ['S', 'S3'], ['O', 'Dispatcher'], ['Q', 'RabbitMQ'], ['W', 'Worker']]);
+// These messages are observable request exits or cross-process handoff sources.
+// Never merge later actions into their node: that would move the handoff.
+const handoffTexts = new Set([
+  'Upload ID, part size, expiry', 'Retry with the same idempotency key',
+  '202 Media QUEUED', 'Missing or invalid parts', '503 Retry completion request',
+  'ACK and routing outcome accepted', 'READY committed',
+  'Commit RETRYING, next-attempt time<br/>and retry outbox event atomically',
+  'Recover session and mark UPLOADING', 'Recover UPLOADED, job and outbox',
+  'Fence expired attempt and create retry transaction', 'Cancellation accepted',
+]);
+const groupedSteps = new Map();
+let previousMessage = null;
 const escape = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/&lt;br\s*\/?&gt;/g, '<br/>');
 const port = (id, label) => ({ id, label });
 function node(group, id, label, style = 'action', shape = 'box') {
   const safe = escape(label);
   const definition = shape === 'diamond' ? `${id}{"${safe}"}` : shape === 'pill' ? `${id}(["${safe}"])` : `${id}["${safe}"]`;
-  groups.get(group).push(`${definition}${style === 'action' ? '' : `:::${style}`}`);
+  const classes = { note: 'n', decision: 'd', entry: 'e', control: 'c', parallel: 'p' };
+  groups.get(group).push(`${definition}${style === 'action' ? '' : `:::${classes[style]}`}`);
   metadata.set(id, { style, group });
   return id;
 }
 function edge(from, to, label = '', dotted = false) {
-  edges.push(`${from} ${dotted ? '-.' : '-->'}${label ? (dotted ? ` "${escape(label)}" .->` : `|"${escape(label)}"|`) : (dotted ? '->' : '')} ${to}`);
+  edgeTargets.push({ from, to });
+  edges.push(`${from}${dotted ? '-.' : '-->'}${label ? (dotted ? ` "${escape(label)}" .->` : `|"${escape(label)}"|`) : (dotted ? '->' : '')}${to}`);
 }
 function connect(ports, id) { for (const value of ports) edge(value.id, id, value.label || ''); }
 function mark(record, id) {
@@ -94,6 +109,20 @@ function emit(record, incoming) {
   if (record.type === 'message' || record.type === 'note' || record.type === 'section') {
     let label = record.text;
     if (record.type === 'message') label = `${shortActors.get(record.from)} → ${shortActors.get(record.to)}<br/>${label}`;
+    if (record.type === 'message') {
+      const target = incoming.length === 1 && !incoming[0].label ? incoming[0].id : null;
+      const canMerge = target && previousMessage?.id === target &&
+        previousMessage.section === record.section && previousMessage.count < 4 &&
+        !previousMessage.boundary && !handoffTexts.has(record.text) &&
+        !(record.from === 'A' && record.to === 'C');
+      if (canMerge) {
+        inlineNotes.set(target, [...(inlineNotes.get(target) || []), label]);
+        sourceNodes.set(record.line, target);
+        previousMessage.count++;
+        groupedSteps.set(target, previousMessage.count);
+        return incoming;
+      }
+    }
     if (record.type === 'note') {
       label = `Note (${record.actors.split(',').map(actor => shortActors.get(actor)).join('/')}): ${label}`;
       if (incoming.length === 1 && !incoming[0].label && metadata.get(incoming[0].id)?.style === 'action') {
@@ -105,8 +134,13 @@ function emit(record, incoming) {
     }
     node(record.section, id, label, record.type === 'note' ? 'note' : record.type === 'section' ? 'entry' : 'action', record.type === 'section' ? 'pill' : 'box');
     connect(incoming, id);
+    previousMessage = record.type === 'message' ? {
+      id, section: record.section, count: 1,
+      boundary: handoffTexts.has(record.text) || (record.from === 'A' && record.to === 'C'),
+    } : null;
     return [port(id)];
   }
+  previousMessage = null;
   if (record.type === 'alt') {
     node(record.section, id, 'Outcome?', 'decision', 'diamond');
     connect(incoming, id);
@@ -218,11 +252,15 @@ for (const record of prose) {
 const missing = records.filter(record => !covered.has(record.line));
 if (missing.length) throw new Error(`Unrepresented source lines: ${missing.map(record => record.line).join(', ')}`);
 const blocks = [];
+const renderedDefinitions = new Map();
 for (const [key, definitions] of groups) {
   const enriched = definitions.map(definition => {
     const id = definition.match(/^(\w+)[\[{(]/)?.[1];
-    if (!inlineNotes.has(id)) return definition;
-    return definition.replace(/"\]$/, `<br/><br/>${inlineNotes.get(id).map(escape).join('<br/>')}"\]`);
+    const result = inlineNotes.has(id)
+      ? definition.replace(/"\]$/, `<br/>${inlineNotes.get(id).map(escape).join('<br/>')}"\]`)
+      : definition;
+    renderedDefinitions.set(id, result);
+    return result;
   });
   blocks.push(`subgraph process_${key}["${escape(key === 'RULES' ? 'Entry points, shared rules, and deferred configuration' : titles.get(key))}"]`, ...enriched, 'end', '');
 }
@@ -239,9 +277,9 @@ One Mermaid flowchart contains every message, note, branch, loop, optional path,
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The existing four review concerns are deliberately retained. In particular, K still preserves an existing multipart upload without explicitly resuming completion, and L still lacks the proposed retry-limit and failed-original deletion branches. See the [review-concern index](README.md#open-review-concerns). No proposed fix is silently inserted.
+The four reviewed gaps are resolved in the proposed architecture: saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). This documents intended behavior; the upload pipeline is not implemented yet.
 
-This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Source node IDs use the original line number (for example, \`s27\`), and the coverage check below verifies the conversion against the original rather than against the summaries.
+This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Source node IDs use source line numbers, and the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
 \`\`\`mermaid
 ---
@@ -252,18 +290,26 @@ config:
 ---
 flowchart TB
     classDef default fill:#eef6ff,stroke:#335d85,color:#152a40;
-    classDef note fill:#fff9df,stroke:#b5a363,color:#3a3318;
-    classDef decision fill:#fff0df,stroke:#a76a2d,color:#442b15;
-    classDef entry fill:#e8f5ec,stroke:#477e55,color:#183b22;
-    classDef control fill:#f0edf8,stroke:#7a6b9a,color:#32294b;
-    classDef parallel fill:#e5f7f7,stroke:#367f7f,color:#174040;
+    classDef n fill:#fff9df,stroke:#b5a363,color:#3a3318;
+    classDef d fill:#fff0df,stroke:#a76a2d,color:#442b15;
+    classDef e fill:#e8f5ec,stroke:#477e55,color:#183b22;
+    classDef c fill:#f0edf8,stroke:#7a6b9a,color:#32294b;
+    classDef p fill:#e5f7f7,stroke:#367f7f,color:#174040;
 `;
-const markdown = `${header}\n${blocks.join('\n')}\n${edges.join('\n')}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
+const diagram = `${blocks.join('\n')}\n${edges.join('\n')}`.replace(/\bsection_([A-L])\b/g, 'p$1').replace(/\bs(\d+)_done\b/g, 'l$1');
+const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
 for (const record of records.filter(value => value.type !== 'end')) {
   if (!markdown.includes(escape(record.text))) throw new Error(`Source content not present in flowchart: L${record.line}`);
+  if (['message', 'note', 'section'].includes(record.type) &&
+      !renderedDefinitions.get(sourceNodes.get(record.line))?.includes(escape(record.text))) {
+    throw new Error(`Source statement missing from its mapped node: L${record.line}`);
+  }
+}
+for (const { from, to } of edgeTargets) {
+  if (!metadata.has(from) || !metadata.has(to)) throw new Error(`Undefined edge endpoint: ${from} -> ${to}`);
 }
 const mermaidText = markdown.match(/```mermaid\n([\s\S]*?)```/)[1];
-if (edges.length >= 500 || mermaidText.length >= 50000) throw new Error('Full diagram exceeds standard Mermaid size limits.');
+if (edges.length >= 500 || mermaidText.length >= 50000) throw new Error(`Full diagram exceeds standard Mermaid size limits: ${edges.length} edges, ${mermaidText.length} characters.`);
 const coverage = `# Master flowchart source coverage
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
@@ -276,9 +322,9 @@ Original source SHA-256 (LF normalized): \`${hash}\`.
 | --- | ---: | ---: | ---: |
 ${report}
 
-Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. The shared storage-lookup note is included in the shared-rules group. The original surrounding scope, status, checksum responsibilities, and four deferred configuration choices also appear inside the flowchart.
+Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. **${groupedSteps.size} ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The four previously identified concerns remain unchanged.
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source now includes the four [review resolutions](README.md#review-concerns-and-resolutions).
 
 Verify with \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check\`.
 `;

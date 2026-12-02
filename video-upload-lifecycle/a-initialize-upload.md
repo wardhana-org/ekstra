@@ -61,10 +61,11 @@ flowchart TD
 flowchart TD
     Read["Reread reservation by upload and attempt ID"] --> Result{"Database result?"}
     Result -->|Exact S3 UploadId recorded| Ready["Return UPLOADING session,<br/>part size, and expiry"]
-    Result -->|Confirms UploadId not recorded| Abort["Abort that exact S3 UploadId"]
+    Result -->|Confirms UploadId not recorded| Intent["Persist deduplicated ABORT_MULTIPART intent for exact target"]
+    Intent --> Abort["Abort that exact S3 UploadId only after intent confirmed"]
     Abort --> Outcome{"Abort definitively confirmed?"}
-    Outcome -->|Yes| Retry["Mark INITIALIZING_RETRYABLE<br/>Release lease; client retries same key"]
-    Outcome -->|Unknown| Cleanup["Mark INITIALIZING_RETRYABLE<br/>Retain cleanup pending; client retries same key"]
+    Outcome -->|Yes| Retry["Mark INITIALIZING_RETRYABLE and finish confirmed cleanup intent<br/>Release lease; client retries same key"]
+    Outcome -->|Unknown| Cleanup["Mark INITIALIZING_RETRYABLE<br/>Retain durable cleanup intent for L3; client retries same key"]
     Result -->|Database unavailable| Preserve["Preserve storage upload; do not abort<br/>Best-effort reconciliation flag<br/>Return 202 initialization pending"]
 ```
 

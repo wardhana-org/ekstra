@@ -1,55 +1,65 @@
 # L. Scheduled processing recovery and cleanup
 
-[Index](README.md) · Watches: [D](d-cancel-or-expire.md), [G](g-claim-and-inspect.md), [H](h-generate-outputs.md)
+[Index](README.md) · Watches: [A](a-initialize-upload.md), [D](d-cancel-or-expire.md), [E](e-complete-upload.md), [G](g-claim-and-inspect.md), [H](h-generate-outputs.md), [K](k-upload-reconciliation.md)
 
-**Trigger:** Scheduled recovery and maintenance. L1–L4 are independent jobs, not four steps that must finish in order.
+**Trigger:** Scheduled recovery and maintenance. L1–L4 are independent jobs. Cleanup intent, operation and exact target are durable; a boolean cleanup_pending flag alone is not the work queue.
 
 ## L1. Recover expired processing leases
 
 ```mermaid
 flowchart TD
-    Find["Find expired processing leases"] --> Each["For each stale processing attempt"]
-    Each --> Fence["Fence expired attempt<br/>Require expired lease version"]
-    Fence --> Transaction["Atomically mark RETRYING<br/>Create retry outbox event<br/>Do not increment attempt count"]
-    Transaction --> Dispatch["F dispatches retry<br/>G increments count on successful claim"]
+    Find["Find expired processing leases"] --> Fence["Atomically check expired lease version and database time<br/>Fence old attempt and check shared maximum total attempt count"]
+    Fence --> Result{"Recovery outcome?"}
+    Result -->|Retries remain| Retry["Atomically mark RETRYING and create one due retry outbox event<br/>Do not increment attempt count"]
+    Retry --> Dispatch["F dispatches; G increments count only on successful claim below limit"]
+    Result -->|Limit exhausted| Failed["Atomically mark FAILED and persist operator-review outcome<br/>Create no attempt or retry event"]
+    Result -->|Lease changed or transaction failed| Skip["Skip or retry recovery<br/>Do not publish uncommitted work"]
 ```
 
-**Review concern 3:** This reproduces the original recovery path. Unlike H4, it has no “retry limit exhausted” decision. Repeated worker crashes can keep scheduling attempts; a terminal branch still needs to be specified.
+G, H, and L share one configured maximum total attempt count. Recovery owns no RabbitMQ delivery and cannot reject one into a dead-letter queue. A later duplicate delivery sees FAILED and is acknowledged. The durable operator-review outcome makes scheduler-detected exhaustion visible. This resolves concern 3.
 
 ## L2. Clean abandoned attempt outputs
 
 ```mermaid
 flowchart TD
-    Find["Find abandoned attempt prefixes<br/>Receive non-active attempt IDs"] --> Delete["Delete attempt-specific objects"]
-    Delete --> Inspect["Inspect exact attempt prefix"]
-    Inspect --> Result{"Storage result?"}
-    Result -->|CONFIRMED_NOT_FOUND| Done["Record cleanup complete"]
-    Result -->|VERIFIED_EXISTS or UNKNOWN| Pending["Keep cleanup pending"]
+    Find["Find fenced abandoned prefixes that are not active media outputs"] --> Intent["Persist deduplicated DELETE_ATTEMPT_PREFIX intent"]
+    Intent --> Claim["Claim intent and reconfirm abandoned eligibility"]
+    Claim --> Guard{"Lease and abandoned eligibility confirmed?"}
+    Guard -->|Yes| Delete["Delete only the exact attempt prefix and inspect it"]
+    Guard -->|No or unknown| Preserve["Retain intent; do not delete"]
+    Delete --> Result{"Storage result?"}
+    Result -->|Confirmed absent| Done["Finish prefix intent and record cleanup complete"]
+    Result -->|Still present or unknown| Pending["Retain intent for L3 with backoff"]
 ```
 
-Targets are attempt-specific output prefixes from H, not shared object paths. The source calls these attempts abandoned/non-active; it does not expand the database selection predicate.
-
-## L3. Retry cancellation and expiration cleanup
+## L3. Retry pending storage cleanup
 
 ```mermaid
 flowchart TD
-    Find["Find cleanup_pending sessions<br/>in CANCEL_PENDING or EXPIRE_PENDING"] --> Abort["Abort exact S3 UploadId"]
-    Abort --> Inspect["Inspect exact multipart UploadId"]
-    Inspect --> Result{"Storage result?"}
-    Result -->|CONFIRMED_NOT_FOUND| Done["Clear cleanup_pending<br/>Mark ABORTED or EXPIRED"]
-    Result -->|VERIFIED_EXISTS| Pending["Keep cleanup_pending = true"]
-    Result -->|UNKNOWN| Pending
+    Claim["Claim due typed cleanup intents with a cleanup lease"] --> Guard{"Lease and target eligibility confirmed?"}
+    Guard -->|No, active target, or unknown| Preserve["Preserve for reconciliation; do not mutate storage"]
+    Guard -->|Yes| Operation{"Operation?"}
+    Operation -->|ABORT_MULTIPART| Abort["Abort exact provider, bucket, key and UploadId<br/>Inspect exact multipart upload"]
+    Operation -->|DELETE_OBJECT| Object["Delete exact positively identified invalid object and version<br/>Inspect exact object or version"]
+    Operation -->|DELETE_ATTEMPT_PREFIX| Prefix["Delete fenced abandoned non-active prefix<br/>Inspect exact prefix"]
+    Abort --> Result{"Storage result?"}
+    Object --> Result
+    Prefix --> Result
+    Result -->|Confirmed absent| Done["Finish intent under cleanup lease<br/>Clear cleanup_pending only after all target intents finish"]
+    Result -->|Still present or unknown| Retry["Retain intent, last outcome and bounded backoff"]
 ```
 
-**Review concern 4:** This loop handles multipart aborts for D. It does not cover a completed invalid original object whose deletion failed in K3. A separate completed-object deletion operation and retry path are missing. Unknown results must never be treated as proof of deletion.
+Intents include initialization orphans, cancellation, expiration, failed originals, and abandoned processing outputs. Persist intent atomically with the associated state change **before** destructive storage operations. If the database commit response is lost, reread and confirm the intent before acting. Deduplicate by operation and exact target; persist provider, bucket and key/prefix plus UploadId, object version when applicable, or attempt identity.
+
+Cancellation becomes ABORTED and expiration becomes EXPIRED after confirmed cleanup. Invalid media remains FAILED while cleanup is pending or complete; cleanup never republishes it. An unknown result or timeout is never proof of deletion. This resolves concern 4.
 
 ## L4. Run storage and record maintenance
 
 ```mermaid
 flowchart TD
-    Schedule["Independent maintenance schedules"] --> Storage["Storage lifecycle rule aborts<br/>old incomplete multipart uploads"]
+    Schedule["Independent schedules"] --> Storage["Storage lifecycle aborts old incomplete multipart uploads"]
     Schedule --> Outbox["Archive old PUBLISHED outbox events"]
-    Schedule --> DLQ["Report dead-letter jobs<br/>for operator review"]
+    Schedule --> Review["Report dead-letter jobs and durable operator-review outcomes"]
 ```
 
-The storage lifecycle rule is a final safety net for orphaned multipart uploads. It does not clean completed original objects or replace application recovery. Recovery and cleanup must reconcile database state, storage objects, processing attempts, outbox events, and broker messages idempotently.
+Storage lifecycle rules are a final safety net for incomplete multipart uploads, not deletion of completed original objects. Timing, backoff, attempt limits and reporting destinations remain deferred configuration.

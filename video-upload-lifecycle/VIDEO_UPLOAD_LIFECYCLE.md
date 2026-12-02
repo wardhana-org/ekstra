@@ -19,6 +19,11 @@ sequenceDiagram
 
     Note over A,S: Storage lookups return FOUND or VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN<br/>UNKNOWN never proves absence or authorizes deletion
 
+    Note over A,D: Every completion state write requires current completion version and lease owner<br/>Reclaim only expired leases using database time<br/>Database fencing cannot cancel an already-issued storage request
+    Note over A,D: Persist manifest per completion version: ordered part numbers, ETags, checksums,<br/>expected size and metadata, provider, bucket, key and exact S3 UploadId<br/>Retry uses saved manifest, missing parts may reopen UPLOADING with a new version
+    Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
+    Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent
+
     Note over C,S: A. Initialize upload
 
     C->>A: POST /platforms/{platformId}/uploads
@@ -86,11 +91,12 @@ sequenceDiagram
                             A-->>C: Upload ID, part size, expiry
                         else PostgreSQL confirms UploadId was not recorded
                             D-->>A: Attempt has no UploadId
+                            A->>D: Persist deduplicated ABORT_MULTIPART intent for this exact UploadId
                             A->>S: Abort this exact UploadId
 
                             alt Abort is definitively confirmed
                                 S-->>A: Multipart upload absent
-                                A->>D: Mark INITIALIZING_RETRYABLE<br/>and release lease
+                                A->>D: Mark INITIALIZING_RETRYABLE, finish cleanup intent<br/>and release lease
                             else Abort outcome is unknown
                                 S-->>A: Cleanup unresolved
                                 A->>D: Mark INITIALIZING_RETRYABLE<br/>with cleanup pending
@@ -201,7 +207,7 @@ sequenceDiagram
         C->>A: DELETE /uploads/{uploadId}
         A->>A: Authenticate creator
         A->>D: Guarded transition to CANCEL_PENDING
-        Note right of D: Set cleanup_pending = true
+        Note right of D: Set cleanup_pending = true<br/>Persist ABORT_MULTIPART intent in the same transaction
 
         alt Transition accepted
             D-->>A: Session reserved for cancellation
@@ -211,7 +217,7 @@ sequenceDiagram
 
             alt CONFIRMED_NOT_FOUND
                 S-->>A: Multipart upload definitively absent
-                A->>D: Mark ABORTED<br/>and cleanup_pending = false
+                A->>D: Mark ABORTED, finish cleanup intent<br/>and cleanup_pending = false
                 A-->>C: Upload cancelled
             else VERIFIED_EXISTS
                 S-->>A: Multipart upload still exists
@@ -240,7 +246,7 @@ sequenceDiagram
 
         loop Each expiration candidate
             A->>D: Guarded transition to EXPIRE_PENDING
-            Note right of D: Set cleanup_pending = true
+            Note right of D: Set cleanup_pending = true<br/>Persist ABORT_MULTIPART intent in the same transaction
 
             alt Transition accepted
                 D-->>A: Session reserved for expiration
@@ -250,7 +256,7 @@ sequenceDiagram
 
                 alt CONFIRMED_NOT_FOUND
                     S-->>A: Multipart upload definitively absent
-                    A->>D: Mark EXPIRED<br/>and cleanup_pending = false
+                    A->>D: Mark EXPIRED, finish cleanup intent<br/>and cleanup_pending = false
                 else VERIFIED_EXISTS
                     S-->>A: Multipart upload still exists
                     A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
@@ -268,109 +274,121 @@ sequenceDiagram
 
     C->>A: POST /uploads/{uploadId}/complete
     Note right of C: Ordered part numbers,<br/>opaque ETags and part checksums
-
-    A->>A: Authenticate creator
-    A->>D: Authorize and claim completion attempt
-    Note right of D: Guarded UPLOADING<br/>to COMPLETING transition
-
-    D-->>A: State, object key, UploadId,<br/>completion version
+    A->>A: Authenticate creator and validate manifest syntax
+    A->>D: Authorize and acquire or reclaim completion lease<br/>Persist submitted manifest and hash before storage calls
+    Note right of D: Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br/>Increment completion version on reclaim, use saved manifest<br/>Record owner, lease expiry and reconciliation deadline
+    D-->>A: State, saved manifest, exact storage identity,<br/>completion version, owner and review flag
 
     alt Upload already UPLOADED or processing
         A-->>C: Existing media ID and status
     else Upload ABORTED, EXPIRED, or FAILED
         A-->>C: Upload cannot be completed
+    else Submitted manifest conflicts with active saved manifest
+        A-->>C: 409 Completion manifest conflict
     else Another completion attempt is active
+        A-->>C: 202 Completion pending
+    else Review flag set or reconciliation deadline reached
+        A->>D: Keep COMPLETING and durably flag operator review<br/>Stop automatic completion submissions, retain objects
         A-->>C: 202 Completion pending
     else Completion claim acquired
         A->>S: Read final object attributes
         S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
 
         alt FOUND
-            A->>A: Verify size, media metadata,<br/>and provider checksum
-
+            A->>A: Verify size, media metadata,<br/>and provider checksum against saved manifest
             alt Verification is VALID
                 Note over A,S: Previous S3 completion succeeded<br/>but database update did not
                 A->>D: Recover upload, job, and outbox transaction
-                Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Job created once<br/>Outbox event created once
-
+                Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
                 alt Recovery transaction succeeds
                     D-->>A: Recovery committed
                     A-->>C: 202 Media QUEUED
                 else Recovery transaction fails
-                    D-->>A: Commit failed
-                    Note over A,D: Object remains safe in S3<br/>reconciliation will retry
+                    D-->>A: Commit failed or response lost
+                    Note over A,D: Preserve object and reread database outcome<br/>Reconciliation retries the idempotent transaction
                     A-->>C: 503 Retry completion request
                 end
             else Verification is INVALID
-                A->>S: Delete positively identified invalid object
-                A->>D: Mark upload and media FAILED
+                A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                A->>S: Attempt deletion of positively identified invalid object
+                A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
                 A-->>C: Upload verification failed
             else Verification is UNKNOWN
                 A->>D: Keep COMPLETING and schedule reconciliation
-                Note over A,S: Do not delete when verification<br/>is inconclusive
                 A-->>C: 202 Completion pending
             end
         else CONFIRMED_NOT_FOUND
-            Note over A,S: Only a definitive absence permits<br/>inspection of the multipart upload
-
-            loop Until every ListParts page is read
+            loop Until every ListParts page is read or lookup becomes inconclusive or absent
                 A->>S: ListParts with continuation marker
                 S-->>A: VERIFIED_EXISTS page,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
             end
-
             alt Multipart lookup is UNKNOWN
                 A->>D: Keep COMPLETING and schedule reconciliation
                 A-->>C: 202 Completion pending
             else Multipart upload is CONFIRMED_NOT_FOUND
-                A->>D: Mark FAILED with storage-state error
-                A-->>C: Upload state could not be recovered
+                A->>S: Recheck final object after multipart disappearance
+                S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
+                alt Recheck FOUND and verification is VALID
+                    A->>A: Verify size, metadata and checksum against saved manifest
+                    A->>D: Recover upload, job, and outbox transaction
+                    Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
+                    alt Recovery transaction succeeds
+                        A-->>C: 202 Media QUEUED
+                    else Recovery transaction failed or outcome unknown
+                        A-->>C: 503 Retry completion request
+                    end
+                else Recheck FOUND and verification is INVALID
+                    A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                    A->>S: Attempt deletion of positively identified invalid object
+                    A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
+                    A-->>C: Upload verification failed
+                else Recheck absent or lookup or verification UNKNOWN
+                    A->>D: Keep COMPLETING and record unresolved completion outcome<br/>An older storage request may still be in flight
+                    A-->>C: 202 Completion pending
+                end
             else Multipart upload is VERIFIED_EXISTS
-                A->>A: Validate part count, order,<br/>opaque ETags and checksums
-
+                A->>A: Validate part count, order, opaque ETags<br/>and checksums against saved manifest
                 alt Parts missing or invalid
-                    A->>D: Guarded return to UPLOADING
+                    A->>D: Guarded return to UPLOADING, release claim<br/>Permit replacement manifest only in a new completion version
                     A-->>C: Missing or invalid parts
                 else Parts valid
-                    A->>S: CompleteMultipartUpload
-                    S-->>A: Completion response
-
-                    Note over A: Parse response body<br/>do not trust HTTP status alone
-
-                    A->>S: Read final object attributes
-                    S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
-
-                    alt FOUND and verification is VALID
-                        A->>A: Verify size, media metadata,<br/>and provider checksum
-                        A->>D: Commit upload, job, and outbox
-                        Note right of D: Upload = UPLOADED<br/>Media = QUEUED<br/>Unique job ID<br/>Unique outbox event
-
-                        alt Transaction succeeds
-                            D-->>A: Transaction committed
-                            A-->>C: 202 Media QUEUED
-                        else Transaction fails after S3 success
-                            D-->>A: Commit failed
-                            Note over A,D: Session remains COMPLETING<br/>object recovered on retry
-                            A-->>C: 503 Retry completion request
+                    A->>D: Persist validated manifest and completion-call intent<br/>Require current owner, version, unexpired lease, deadline not reached and no review flag
+                    alt Completion-call guard rejected or database outcome unknown
+                        A->>A: Stop without issuing storage completion<br/>Reread ownership and call-intent state
+                        A-->>C: 202 Completion pending
+                    else Completion-call intent confirmed
+                        A->>S: CompleteMultipartUpload using saved manifest and exact UploadId
+                        S-->>A: Completion response or ambiguous transport outcome
+                        A->>A: Parse response body, do not trust HTTP status alone<br/>Record definitive or ambiguous call outcome
+                        A->>S: Read final object attributes
+                        S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
+                        alt FOUND and verification is VALID
+                            A->>A: Verify size, metadata and provider checksum
+                            A->>D: Commit upload, job, and outbox
+                            Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
+                            alt Transaction succeeds
+                                D-->>A: Transaction committed
+                                A-->>C: 202 Media QUEUED
+                            else Transaction fails after S3 success
+                                D-->>A: Commit failed or response lost
+                                A->>A: Preserve object and reread database outcome
+                                A-->>C: 503 Retry completion request
+                            end
+                        else FOUND and verification is INVALID
+                            A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                            A->>S: Attempt deletion of positively identified invalid object
+                            A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
+                            A-->>C: Upload verification failed
+                        else Object absent or lookup or verification UNKNOWN
+                            A->>D: Keep COMPLETING and schedule reconciliation<br/>Do not infer failure from disappearance or timeout
+                            A-->>C: 202 Completion pending
                         end
-                    else FOUND and verification is INVALID
-                        A->>S: Delete positively identified invalid object
-                        A->>D: Mark upload and media FAILED
-                        A-->>C: Upload verification failed
-                    else CONFIRMED_NOT_FOUND
-                        A->>S: Inspect exact multipart UploadId
-                        S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
-                        A->>D: Keep COMPLETING and schedule reconciliation
-                        A-->>C: 202 Completion pending
-                    else Lookup or verification is UNKNOWN
-                        A->>D: Keep COMPLETING and schedule reconciliation
-                        Note over A,S: Do not inspect or delete<br/>after an unknown result
-                        A-->>C: 202 Completion pending
                     end
                 end
             end
         else UNKNOWN
             A->>D: Keep COMPLETING and schedule reconciliation
-            Note over A,S: Do not inspect multipart state<br/>or delete any object
+            Note over A,S: Do not inspect multipart state<br/>or delete after an unknown object lookup
             A-->>C: 202 Completion pending
         end
     end
@@ -413,8 +431,8 @@ sequenceDiagram
 
     Note over Q,W: Manual acknowledgement policy<br/>Prefetch equals worker concurrency<br/>Consumer timeout exceeds measured maximum duration<br/>Unexpected redelivery is controlled by fencing
 
-    W->>D: Atomically claim job and create attempt
-    Note right of D: Increment attempt count once<br/>only when claim succeeds
+    W->>D: Atomically check due time and shared attempt limit<br/>then claim job and create attempt
+    Note right of D: One configured maximum total attempt count across G, H and L<br/>Increment once only on successful claim below the limit
     D-->>W: Job state, attempt ID,<br/>lease version and lease result
 
     alt Job already READY or permanently FAILED
@@ -422,6 +440,15 @@ sequenceDiagram
     else Another worker owns a valid lease
         W->>Q: ACK duplicate delivery
         Note over W,D: Active worker continues<br/>stale-lease recovery handles abandonment
+    else Job not due yet
+        W->>Q: ACK early duplicate, durable due outbox event remains
+    else Attempt limit exhausted before claim
+        W->>D: Atomically mark FAILED and persist operator-review outcome<br/>Do not create attempt or retry event
+        alt Failure transaction committed
+            W->>Q: ACK delivery after durable failure
+        else Database transaction failed
+            W->>Q: Do not ACK and allow redelivery
+        end
     else Job claim acquired
         Note right of D: Attempt ID<br/>Lease version<br/>Lease owner<br/>Lease expiry<br/>Attempt count
         Note over W,Q: Processing durations are measured<br/>before final timeout values are chosen
@@ -515,7 +542,7 @@ sequenceDiagram
                     end
                 else Output absent, invalid, or lookup UNKNOWN
                     W->>D: Resolve failure using attempt ID<br/>and lease version
-                    Note right of D: Attempt counter is not<br/>incremented while scheduling retry
+                    Note right of D: Use the shared maximum total attempt count<br/>Attempt counter is not incremented while scheduling retry
 
                     alt Worker no longer owns lease
                         D-->>W: Failure update rejected by fencing
@@ -608,6 +635,7 @@ sequenceDiagram
                 Note over A,S: Never choose one and associate it<br/>using the object key alone
 
                 loop Each unassociated UploadId
+                    A->>D: Persist deduplicated ABORT_MULTIPART intent for exact orphan
                     A->>S: Abort exact orphaned UploadId
                     S-->>A: Abort response
                     A->>S: Inspect that exact UploadId
@@ -619,39 +647,85 @@ sequenceDiagram
         end
     end
 
-    A->>D: Find stale COMPLETING sessions
+    A->>D: Find stale COMPLETING sessions and review-flagged sessions due for read-only checks
     D-->>A: Completion candidates
 
     loop Each stale completion
-        A->>S: Read final object attributes
-        S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
-
-        alt FOUND
-            A->>A: Verify size, media metadata,<br/>and provider checksum
-
-            alt Verification is VALID
-                A->>D: Recover UPLOADED, job and outbox
-            else Verification is INVALID
-                A->>S: Delete positively identified invalid object
-                S-->>A: Deletion response
-                A->>D: Mark FAILED<br/>and retain cleanup pending as needed
-            else Verification is UNKNOWN
-                A->>D: Keep COMPLETING and retry reconciliation
+        A->>D: Acquire expired completion lease using database time<br/>Increment version and load saved manifest, call intents and deadline
+        alt Another completion owner has a valid lease or claim lost
+            A->>A: Skip candidate, do not mutate storage
+        else Stored completion manifest is missing
+            A->>D: Preserve COMPLETING and flag internal inconsistency for operator review
+            Note over A,S: Do not submit completion or delete without verification inputs
+        else Recovery claim acquired
+            D-->>A: Current owner and version, manifest and exact storage identity
+            A->>D: If deadline reached, persist operator-review flag<br/>and stop automatic completion submissions
+            A->>S: Read final object attributes
+            S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
+            alt FOUND
+                A->>A: Verify size, media metadata and provider checksum against saved manifest
+                alt Verification is VALID
+                    A->>D: Recover UPLOADED, job and outbox
+                    Note right of D: Fenced transaction, unique job and event<br/>Clear review flag only after verified recovery
+                else Verification is INVALID
+                    A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                    A->>S: Attempt deletion of positively identified invalid object
+                    A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
+                else Verification is UNKNOWN
+                    A->>D: Keep COMPLETING and schedule non-destructive recheck
+                end
+            else CONFIRMED_NOT_FOUND and operator-review flag set
+                A->>D: Preserve COMPLETING and objects, retain operator review<br/>Schedule only non-destructive storage checks
+            else CONFIRMED_NOT_FOUND and automatic recovery permitted
+                A->>S: Inspect exact multipart UploadId and read all part pages
+                S-->>A: VERIFIED_EXISTS, CONFIRMED_NOT_FOUND, or UNKNOWN
+                alt VERIFIED_EXISTS
+                    A->>A: Validate stored manifest against uploaded parts
+                    alt Parts missing or invalid
+                        A->>D: Fenced return to UPLOADING with creator-safe error<br/>Release claim, allow new manifest only in a new version
+                    else Stored manifest is valid
+                        A->>D: Persist validated manifest and completion-call intent<br/>Require current owner, version, unexpired lease, deadline not reached and no review flag
+                        alt Completion-call guard rejected or database outcome unknown
+                            A->>A: Stop without issuing completion, reread guarded intent
+                        else Completion-call intent confirmed
+                            A->>S: CompleteMultipartUpload using saved manifest and exact UploadId
+                            S-->>A: Completion response or ambiguous transport outcome
+                            A->>A: Parse body and record call outcome, HTTP status alone is insufficient
+                            A->>S: Read final object attributes
+                            S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
+                            alt FOUND and verification is VALID
+                                A->>A: Verify size, metadata and checksum against saved manifest
+                                A->>D: Recover UPLOADED, job and outbox
+                            else FOUND and verification is INVALID
+                                A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                                A->>S: Attempt deletion of positively identified invalid object
+                                A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
+                            else Absent or lookup or verification UNKNOWN
+                                A->>D: Keep COMPLETING and schedule non-destructive recheck
+                            end
+                        end
+                    end
+                else Multipart upload is CONFIRMED_NOT_FOUND
+                    A->>S: Recheck final object after multipart disappearance
+                    S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
+                    alt Recheck FOUND and verification is VALID
+                        A->>A: Verify size, metadata and checksum against saved manifest
+                        A->>D: Recover UPLOADED, job and outbox
+                    else Recheck FOUND and verification is INVALID
+                        A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
+                        A->>S: Attempt deletion of positively identified invalid object
+                        A->>D: Finish intent only if absence confirmed<br/>otherwise retain cleanup pending with backoff
+                    else Absent or lookup or verification UNKNOWN
+                        A->>D: Preserve COMPLETING and unresolved call intents<br/>Do not fail while an earlier request may be in flight
+                    end
+                else Multipart lookup is UNKNOWN
+                    A->>D: Keep COMPLETING and schedule non-destructive recheck
+                end
+            else Object lookup is UNKNOWN
+                A->>D: Preserve COMPLETING and retry non-destructive object lookup
+                Note over A,S: Do not inspect multipart state or delete any object
             end
-        else CONFIRMED_NOT_FOUND
-            A->>S: Inspect exact multipart UploadId
-            S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
-
-            alt VERIFIED_EXISTS
-                A->>D: Keep recoverable completion state
-            else CONFIRMED_NOT_FOUND
-                A->>D: Mark FAILED for investigation
-            else UNKNOWN
-                A->>D: Keep COMPLETING and retry reconciliation
-            end
-        else UNKNOWN
-            Note over A,S: Do not inspect multipart state<br/>or delete any object
-            A->>D: Keep COMPLETING and retry reconciliation
+            Note over A,D: Recovery commits, reopening and review updates are fenced<br/>Failed or uncertain database commits are reread and retried idempotently<br/>Missing manifest is an internal inconsistency: flag review and preserve objects
         end
     end
 
@@ -661,43 +735,67 @@ sequenceDiagram
     D-->>A: Stale processing attempts
 
     loop Each stale processing attempt
-        A->>D: Fence expired attempt and create retry transaction
-        Note right of D: Require expired lease version<br/>Mark RETRYING<br/>Do not increment attempt count<br/>Create retry outbox event
+        A->>D: Atomically fence expired attempt and check shared attempt limit
+        Note right of D: Require expired lease version and database time<br/>Do not increment attempt count during recovery
+        alt Retries remain under the shared limit
+            A->>D: Fence expired attempt and create retry transaction
+            Note right of D: Atomically mark RETRYING and create one due retry outbox event
+        else Attempt limit exhausted
+            A->>D: Atomically mark FAILED and persist operator-review outcome<br/>Create no retry event or attempt
+            Note over A,Q: Recovery owns no broker delivery and cannot reject one<br/>Later duplicate deliveries observe FAILED and are acknowledged
+        else Lease changed or recovery transaction failed
+            A->>A: Skip or retry recovery, do not schedule uncommitted work
+        end
     end
 
     A->>D: Find abandoned attempt prefixes
     D-->>A: Non-active attempt IDs
+    A->>D: Persist deduplicated DELETE_ATTEMPT_PREFIX intents<br/>only for fenced, abandoned, non-active outputs
 
     loop Each abandoned attempt
-        A->>S: Delete attempt-specific objects
-        S-->>A: Deletion response
-        A->>S: Inspect exact attempt prefix
-        S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
+        A->>D: Claim prefix cleanup intent and reconfirm fenced abandoned eligibility
+        alt Prefix cleanup lease and abandoned eligibility confirmed
+            A->>S: Delete attempt-specific objects
+            S-->>A: Deletion response
+            A->>S: Inspect exact attempt prefix
+            S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
 
-        alt CONFIRMED_NOT_FOUND
-            A->>D: Record cleanup complete
-        else VERIFIED_EXISTS or UNKNOWN
-            A->>D: Keep cleanup pending
+            alt CONFIRMED_NOT_FOUND
+                A->>D: Record cleanup complete and finish prefix intent
+            else VERIFIED_EXISTS or UNKNOWN
+                A->>D: Keep cleanup pending
+            end
+        else Prefix lease lost or eligibility unknown
+            A->>D: Retain intent for reconciliation without deleting
         end
     end
 
-    A->>D: Find sessions with cleanup_pending
-    Note right of D: CANCEL_PENDING or<br/>EXPIRE_PENDING
-    D-->>A: Unfinished S3 cleanup operations
+    A->>D: Claim due typed cleanup intents with a cleanup lease
+    Note right of D: Includes cancellation, expiration, initialization orphans,<br/>FAILED original deletions and abandoned output prefixes
+    D-->>A: Operation, exact target, cleanup identity and lease
 
-    loop Each cleanup-pending session
-        A->>S: Abort exact UploadId
-        S-->>A: Abort result
-        A->>S: Inspect exact multipart UploadId
-        S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
-
-        alt CONFIRMED_NOT_FOUND
-            A->>D: Clear cleanup_pending and<br/>mark ABORTED or EXPIRED
-        else VERIFIED_EXISTS
-            A->>D: Keep cleanup_pending = true
-        else UNKNOWN
-            Note over A,S: Never treat an unknown result<br/>as proof of deletion
-            A->>D: Keep cleanup_pending = true
+    loop Each leased cleanup intent
+        A->>D: Reconfirm cleanup lease and target eligibility
+        alt Target is active, ownership changed, or eligibility unknown
+            A->>D: Preserve intent for reconciliation, do not delete or abort
+        else Cleanup target eligible
+            alt Operation is ABORT_MULTIPART
+                A->>S: Abort exact provider, bucket, key and UploadId
+                A->>S: Inspect that exact multipart UploadId
+            else Operation is DELETE_OBJECT
+                A->>S: Delete exact positively identified invalid object and version
+                A->>S: Inspect that exact object or version
+            else Operation is DELETE_ATTEMPT_PREFIX
+                A->>S: Delete only fenced abandoned attempt prefix
+                A->>S: Inspect exact prefix
+            end
+            S-->>A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN
+            alt CONFIRMED_NOT_FOUND
+                A->>D: Finish intent using cleanup lease<br/>Clear cleanup_pending only when all target intents finished
+                Note right of D: Cancellation becomes ABORTED, expiration becomes EXPIRED<br/>Invalid media stays FAILED, cleanup does not republish or recover it
+            else VERIFIED_EXISTS or UNKNOWN
+                A->>D: Retain intent with bounded backoff and last outcome<br/>Do not treat timeout or unknown result as deletion
+            end
         end
     end
 
@@ -705,7 +803,7 @@ sequenceDiagram
     Note over S: Final safety net for orphaned<br/>multipart uploads
 
     A->>D: Archive old published outbox events
-    A->>D: Report dead-letter jobs for operator review
+    A->>D: Report dead-letter jobs and durable operator-review outcomes
 
     Note over A,S: Database state, S3 objects, processing attempts,<br/>outbox events and RabbitMQ messages are reconciled idempotently
 ```
@@ -721,7 +819,9 @@ them to one S3-compatible provider. Before implementation, select and document:
 
 - the provider-supported multipart checksum algorithm and capabilities;
 - the byte ranges and sample size used by the browser resume fingerprint;
-- lease durations and renewal intervals based on measured processing times; and
+- lease durations, renewal intervals and reconciliation windows based on measured processing times;
+- one maximum total processing-attempt count and retry backoff policy;
+- cleanup retry schedules and the internal operator-review reporting destination; and
 - RabbitMQ exchange, queue, and routing-key names.
 
 Multipart ETags remain opaque identifiers. The worker-calculated SHA-256 is the

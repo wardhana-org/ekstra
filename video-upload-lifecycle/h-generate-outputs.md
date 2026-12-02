@@ -48,7 +48,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Resolve["Resolve failure with attempt ID and lease version<br/>Do not increment attempt count here"] --> Result{"Fenced database outcome?"}
+    Resolve["Resolve failure with attempt ID and lease version<br/>Use shared maximum total attempt count<br/>Do not increment attempt count here"] --> Result{"Fenced database outcome?"}
     Result -->|No longer owns lease| Stale["Do not change job or schedule retry<br/>Leave stale output for cleanup<br/>ACK stale delivery"]
     Result -->|Owns lease and retries remain| Retry["Atomically commit RETRYING,<br/>next-attempt time, and retry outbox event<br/>ACK original delivery"]
     Retry --> Later["F dispatches when due<br/>Next successful claim increments attempt count"]
@@ -56,4 +56,4 @@ flowchart TD
     Result -->|Database transaction fails| Redelivery["Outcome not durable<br/>Do not ACK; allow redelivery"]
 ```
 
-This retry-limit decision is present in the original processing path. [L1](l-processing-recovery-and-cleanup.md#l1-recover-expired-processing-leases) currently lacks the equivalent branch for crashed workers.
+This uses the same configured maximum total attempt count as G1 claiming and [L1](l-processing-recovery-and-cleanup.md#l1-recover-expired-processing-leases) crash recovery. H can reject its own delivery into the dead-letter queue after durable failure; L1 owns no broker delivery and instead records an operator-review outcome.

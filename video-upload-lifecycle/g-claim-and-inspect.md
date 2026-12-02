@@ -8,10 +8,15 @@
 
 ```mermaid
 flowchart TD
-    Delivery["RabbitMQ delivers message<br/>Leave delivery unacknowledged"] --> Claim["Atomically claim job and create attempt<br/>Increment attempt count only on successful claim"]
+    Delivery["RabbitMQ delivers message<br/>Leave delivery unacknowledged"] --> Claim["Atomically check due time and shared maximum total attempt count<br/>Claim only below limit; increment only on successful claim"]
     Claim --> Result{"Job and lease result?"}
     Result -->|Already READY or permanently FAILED| Duplicate["ACK duplicate delivery"]
     Result -->|Another worker owns valid lease| Active["ACK duplicate<br/>Active worker continues; L1 recovers abandonment"]
+    Result -->|Job not due| Early["ACK early duplicate; durable due outbox event remains"]
+    Result -->|Limit exhausted before claim| Failed["Atomically mark FAILED and persist operator-review outcome<br/>No new attempt or retry event"]
+    Failed --> Durable{"Failure commit confirmed?"}
+    Durable -->|Yes| Ack["ACK after durable failure"]
+    Durable -->|No| Redelivery["Do not ACK; allow redelivery"]
     Result -->|Claim acquired| Start["Receive attempt ID, lease version,<br/>owner, expiry, and attempt count<br/>Start G2 alongside G3 and H"]
 ```
 
