@@ -67,6 +67,23 @@ flowchart TB
 
 The chart shows successful handoffs and selected alternate routes. Authentication failures, rejected claims, duplicate deliveries, permanent processing failures, uncertain storage results, and database failures are expanded in the process pages. For example, C can reject a mismatched file, D rejects cancellation once completion has started, and J can reject publication without publishing anything.
 
+## Open a process
+
+| Process | Detailed diagrams |
+| --- | --- |
+| A | [Initialize upload: A1–A5](a-initialize-upload.md) |
+| B | [Request URLs and upload parts: B1–B2](b-upload-parts.md) |
+| C | [Resume an interrupted upload: C1–C3](c-resume-upload.md) |
+| D | [Cancel or expire: D1–D3](d-cancel-or-expire.md) |
+| E | [Complete and verify: E1–E5](e-complete-upload.md) |
+| F | [Dispatch through the outbox: F1–F2](f-dispatch-job.md) |
+| G | [Claim, renew the lease, and inspect: G1–G3](g-claim-and-inspect.md) |
+| H | [Generate and finalize outputs: H1–H4](h-generate-outputs.md) |
+| I | [Poll status: I1](i-poll-status.md) |
+| J | [Publish content: J1](j-publish-content.md) |
+| K | [Reconcile uploads: K1–K3](k-upload-reconciliation.md) |
+| L | [Recover processing and clean up: L1–L4](l-processing-recovery-and-cleanup.md) |
+
 ## Shared rules and terms
 
 - **Upload ID** in API paths identifies the application upload session. **S3 UploadId** identifies one exact multipart upload in storage.
