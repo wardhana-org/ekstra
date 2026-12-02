@@ -263,6 +263,7 @@ Current migrations:
 | `000004` | Correct password and external-provider uniqueness rules |
 | `000005` | Creator content, media assets, access rules, memberships, offers, and tags |
 | `000006` | Enforce platform-wide IDR pricing using whole-rupiah amounts |
+| `000007` | Enforce complete and unambiguous authentication provider records |
 
 ## Configuration
 
@@ -623,6 +624,8 @@ and constrains it to `IDR`.
 ### Authentication data lifecycle
 
 - Raw passwords are never stored. Password providers store Argon2id hashes.
+- Password-provider records require a nonblank hash and no external provider ID.
+- External-provider records require a nonblank provider ID and no password hash.
 - Raw access and refresh tokens are returned only through HTTP-only cookies.
 - The database stores SHA-256 token hashes rather than raw tokens.
 - Refreshing creates a new access token and refresh token in one transaction.
