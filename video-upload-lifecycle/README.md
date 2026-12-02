@@ -2,6 +2,8 @@
 
 Start here, then open a lettered page. Each page breaks that process into smaller numbered diagrams so you can follow one decision at a time.
 
+For one diagram connecting all A–L processes, open the [master flowchart](MASTER_FLOWCHART.md). The [original master sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) shows the participant-by-participant interactions.
+
 These pages describe the proposed architecture in [the original lifecycle](VIDEO_UPLOAD_LIFECYCLE.md). They reorganize its existing behavior; they do not implement the system or resolve the four review concerns. The original document is retained unchanged. Review notes in E, K, and L identify the unresolved branches separately from the diagrams.
 
 ## 1. Upload the original
