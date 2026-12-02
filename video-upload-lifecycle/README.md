@@ -1,10 +1,75 @@
-# Video upload lifecycle, divided into processes
+# Video upload lifecycle
 
-Start here, then open a lettered page. Each page breaks that process into smaller numbered diagrams so you can follow one decision at a time.
+Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-For one diagram connecting all A–L processes, open the [master flowchart](MASTER_FLOWCHART.md). The [original master sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) shows the participant-by-participant interactions.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four proposed fixes remain separate review notes.
 
-These pages describe the proposed architecture in [the original lifecycle](VIDEO_UPLOAD_LIFECYCLE.md). They reorganize its existing behavior; they do not implement the system or resolve the four review concerns. The original document is retained unchanged. Review notes in E, K, and L identify the unresolved branches separately from the diagrams.
+## Lifecycle overview
+
+```mermaid
+flowchart TB
+    Start(["Creator selects a video"])
+
+    subgraph Upload["Upload the original video"]
+        A["A. Initialize upload"]
+        B["B. Upload parts"]
+        C["C. Resume interrupted upload"]
+        D["D. Cancel or expire upload"]
+        E["E. Complete and verify"]
+        EndUpload(["ABORTED or EXPIRED"])
+
+        A -->|Session UPLOADING| B
+        B -->|All parts transferred| E
+        B -. Interrupted .-> C
+        C -->|Matching file and active session| B
+        B -. Cancellation or expiration .-> D
+        D -->|Abort confirmed| EndUpload
+        E -. Missing or invalid parts .-> B
+    end
+
+    subgraph Processing["Process and publish"]
+        F["F. Dispatch processing job"]
+        G["G. Claim and inspect"]
+        H["H. Generate outputs"]
+        Ready["Media READY<br/>Creator reviews video"]
+        J["J. Validate and publish content"]
+        Published(["Content PUBLISHED"])
+
+        F -->|Message delivered| G
+        G -->|Source accepted| H
+        H -->|READY commit succeeds| Ready
+        Ready -->|Creator requests publication| J
+        J -->|Publication valid| Published
+        H -. Retry event due .-> F
+    end
+
+    subgraph Background["Independent observation and scheduled work"]
+        I["I. Poll status"]
+        K["K. Reconcile uploads"]
+        L["L. Recover processing<br/>and clean up"]
+    end
+
+    Start --> A
+    E -->|QUEUED with job and outbox| F
+    I -. Reads status .-> Processing
+    K -. Initialization recovered .-> B
+    K -. Completed object recovered .-> F
+    L -. Worker recovery retry due .-> F
+    D -. Pending abort cleanup .-> L
+```
+
+## How to read the background processes
+
+- **I** reads status independently while F, G, and H run. Polling does not dispatch jobs, advance workers, or publish content. It stops at `READY` or `FAILED`.
+- **K** scans expired initialization attempts from A and stale `COMPLETING` sessions from E. It can recover known uploads or already completed objects. Its unfinished-completion branch still has review concerns 1 and 2.
+- **L** scans expired worker leases from G/H, abandoned output prefixes from H, and pending cancellation/expiration cleanup from D. It also covers storage lifecycle housekeeping, outbox archiving, and dead-letter reporting. Review concerns 3 and 4 still apply.
+- **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job.
+
+The chart shows successful handoffs and selected alternate routes. Authentication failures, rejected claims, duplicate deliveries, permanent processing failures, uncertain storage results, and database failures are expanded in the process pages. For example, C can reject a mismatched file, D rejects cancellation once completion has started, and J can reject publication without publishing anything.
+
+## Detailed process index
+
+Each page below breaks a lettered process into small numbered diagrams.
 
 ## 1. Upload the original
 
