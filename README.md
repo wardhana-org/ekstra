@@ -603,11 +603,11 @@ erDiagram
     contents ||--o| content_bodies : has
     contents ||--o{ content_assets : includes
     media_assets ||--o{ content_assets : attached_as
-    contents ||--|| content_access_policies : governed_by
+    contents ||--o| content_access_policies : governed_by
     contents ||--o{ content_membership_tiers : grants
     membership_tiers ||--o{ content_membership_tiers : unlocks
     membership_tiers ||--o{ membership_tier_benefits : lists
-    contents ||--o{ content_offers : sold_through
+    contents ||--o| content_offers : sold_through
     contents ||--o{ content_tags : tagged_with
     tags ||--o{ content_tags : assigned_as
 ```
