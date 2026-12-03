@@ -39,6 +39,7 @@ authentication views.
   of content as one-time purchases.
 - Give creators control over their membership offerings, prices, benefits, and
   content-access rules.
+- Allow each user to own at most one creator platform.
 - Give members a convenient way to discover creators, purchase content, manage
   memberships, and access everything available to them.
 - Provide creators with understandable analytics for evaluating audience
@@ -267,6 +268,7 @@ Current migrations:
 | `000005` | Creator content, media assets, access rules, memberships, offers, and tags |
 | `000006` | Enforce platform-wide IDR pricing using whole-rupiah amounts |
 | `000007` | Enforce complete and unambiguous authentication provider records |
+| `000008` | Limit each user to owning at most one creator platform |
 
 ## Configuration
 
@@ -386,7 +388,7 @@ erDiagram
 
     platforms {
         bigint id PK
-        bigint owner_user_id FK
+        bigint owner_user_id FK, UK
         string name
         string slug UK
         text description
@@ -579,7 +581,7 @@ erDiagram
     users ||--o{ user_auth_providers : authenticates_with
     users ||--o{ auth_sessions : signs_in_with
     users ||--o{ auth_security_events : associated_with
-    users ||--o{ platforms : owns
+    users ||--o| platforms : owns
     users ||--o{ rbac_user_roles : has
     users ||--o{ platform_operators : operates
     users ||--o{ contents : creates
@@ -614,6 +616,17 @@ erDiagram
     contents ||--o{ content_tags : tagged_with
     tags ||--o{ content_tags : assigned_as
 ```
+
+### Platform ownership
+
+Each user may own zero or one platform. Every platform has exactly one owner.
+Migration `000008` enforces this with `UNIQUE (owner_user_id)` on `platforms`,
+including private and inactive platforms. Operator assignments are independent of
+ownership and are not limited by this constraint.
+
+The migration fails if existing users own multiple platforms; it does not delete
+platforms or choose an owner automatically. Resolve duplicate ownership records
+before applying it. Rolling back `000008` removes the ownership limit.
 
 ### Pricing currency
 
