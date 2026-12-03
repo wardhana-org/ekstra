@@ -1,0 +1,95 @@
+# Authentication tests
+
+The permanent suite checks auth at three levels. Unit tests exercise password
+hashing, password limits, malformed hashes, and token generation. API integration
+tests run the actual handlers, services, repositories, and migrations against
+PostgreSQL. Browser tests exercise the production Next.js build against the real
+Go API, both with JavaScript enabled and disabled.
+
+## Run the complete suite
+
+Install Node.js 24+, Go matching `backend/go.mod` or newer, and Docker Desktop
+(Linux containers). Start Docker, then install the frontend dependencies and a
+test browser once:
+
+```powershell
+cd frontend
+npm ci
+npx playwright install chromium
+cd ..
+node scripts/test-auth.mjs
+```
+
+On Linux, use `npx playwright install --with-deps chromium` to install browser OS
+dependencies too. An installed Microsoft Edge can be used on Windows instead of
+downloading Chromium:
+
+```powershell
+$env:AUTH_TEST_BROWSER_CHANNEL = 'msedge'
+node scripts/test-auth.mjs
+```
+
+The runner creates a uniquely named PostgreSQL container, with its data in
+temporary memory storage and its port bound to loopback. It uses separate databases
+for API and browser tests. API fixtures create and drop their own schemas, applying
+all checked-in migrations. The integration database name must start with
+`ekstra_auth_test_`; an explicit integration test run fails if the test database
+configuration is missing instead of silently skipping it.
+
+The runner lints and builds the frontend, runs Go tests and `go vet`, then starts
+temporary API, proxy, and standalone Next.js processes on available loopback ports.
+It does not connect to the development database or reuse existing app servers.
+It stops its processes and removes its container and temporary executable after
+success, failure, or Ctrl+C. A forcibly terminated runner may require removing the
+`ekstra-auth-test-<uuid>` container manually. Docker's downloaded image cache remains.
+Do not run the suite alongside a development process that shares `frontend/.next`.
+
+Go's race detector runs on Linux, including CI. Windows runs the same behavioral
+tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
+
+## What is covered
+
+| Layer | Behaviors |
+|---|---|
+| Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest |
+| API and PostgreSQL | Registration validation and duplicates, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
+| Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
+
+Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
+specific test's token to exercise server-side failure handling without stopping
+the shared API or interfering with other tests. That proxy lives under
+`frontend/tests/support` and is started only by the test runner.
+
+Tests use fresh browser contexts and unique users. Assertions wait for visible
+outcomes; they do not use arbitrary sleeps. The reuse test changes the persisted
+grace deadline to exercise expiry without waiting five seconds. Failures are not
+automatically retried or treated as passes.
+
+## Faster checks and reports
+
+The unit tests need neither Docker nor a running application:
+
+```powershell
+cd backend
+go test ./...
+```
+
+This command does **not** run the PostgreSQL tests: those have the `integration`
+build tag. Use the full runner for authentication acceptance checks.
+
+Playwright keeps an HTML report under `frontend/playwright-report` and failure
+screenshots/traces under `frontend/test-results`; both are ignored by Git.
+
+```powershell
+cd frontend
+npm run test:auth:report
+```
+
+Reports can contain test passwords and session cookies. Use only disposable test
+accounts. GitHub Actions runs the suite on pushes and pull requests and retains
+browser artifacts for seven days; repository access controls apply to those files.
+
+When changing auth behavior, add a regression case at the lowest useful layer and
+add a browser case when the user's visible flow changes. These tests cover the
+implemented auth behavior; they are not a penetration test or a substitute for
+rate limiting, account-status enforcement, email verification, or password reset.

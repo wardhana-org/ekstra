@@ -2,11 +2,13 @@
 
 Ekstra is an early-stage membership platform inspired by Patreon. The project
 currently provides the backend foundation for user authentication, platforms,
-and role-based access control, together with an initial public homepage.
+and role-based access control, together with a plain public homepage and functional
+authentication views.
 
 > **Project status:** early development. Password authentication and secure
-> session rotation are implemented. The product experience, creator tools,
-> memberships, payments, and automated tests are not yet implemented.
+> session rotation and frontend authentication views are implemented. Creator tools,
+> memberships, and payments are not yet implemented. Authentication has unit,
+> database integration, and browser tests.
 
 ## Contents
 
@@ -70,17 +72,17 @@ Implemented:
 - Authentication security-event records.
 - PostgreSQL tables for users, platforms, RBAC, sessions, and tokens.
 - Liveness and database-readiness endpoints.
-- Initial homepage layout.
+- Plain homepage, registration, login, protected account view, logout, and session restoration.
 - Local development and production-like Docker Compose configurations.
+- Permanent authentication tests and a GitHub Actions workflow; see [TESTING.md](TESTING.md).
 
 Not yet implemented:
 
-- Frontend registration and login flows.
+- Password reset and email verification workflows.
 - Platform creation and management APIs.
 - Membership tiers, subscriptions, and payments.
 - Creator content and member feeds.
 - Administrative interfaces.
-- Automated backend, frontend, and integration tests.
 - Production deployment and operational monitoring.
 
 ## Architecture
@@ -131,7 +133,7 @@ ekstra/
   docker/nginx/              Local reverse-proxy configuration
   frontend/
     app/                     Next.js App Router entry points
-    features/                Feature-specific components and styles
+    features/                Feature-specific components and server auth workflows
     public/                  Static assets
   docker-compose.local.dev.example.yml
   docker-compose.local.build.example.yml
@@ -139,6 +141,7 @@ ekstra/
 
 More detailed component conventions are documented in
 [`backend/README.md`](backend/README.md) and
+[`frontend/README.md`](frontend/README.md). Frontend code conventions are in
 [`frontend/AGENTS.md`](frontend/AGENTS.md).
 
 ## Running locally
@@ -293,7 +296,7 @@ See [`backend/.env.example`](backend/.env.example) for a local template.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BACKEND_API_URL` | `http://localhost:8080` | Backend destination for Next.js API rewrites |
+| `BACKEND_API_URL` | `http://localhost:8080` | Backend destination for server auth requests and Next.js API rewrites |
 
 The Compose files set this to the backend container address.
 
@@ -647,8 +650,9 @@ go vet ./...
 gofmt -w .
 ```
 
-The backend currently has no automated test files, so `go test ./...` verifies
-compilation but not application behavior.
+`go test ./...` runs password, token, and password-policy unit tests. The complete
+auth suite also exercises PostgreSQL and the browser. From the repository root,
+run `node scripts/test-auth.mjs` after the setup in [TESTING.md](TESTING.md).
 
 ### Frontend checks
 
@@ -666,9 +670,9 @@ Frontend code should follow the project conventions in
 
 Near-term work includes:
 
-1. Add automated tests for passwords, sessions, token rotation, and handlers.
+1. Expand regression coverage as authentication and creator features grow.
 2. Enforce account status and add authentication abuse protection.
-3. Build frontend registration, login, logout, and session restoration.
+3. Add password reset and email verification workflows.
 4. Implement platform creation and management.
 5. Define membership tiers and subscription behavior.
 6. Select and integrate a payment provider.
