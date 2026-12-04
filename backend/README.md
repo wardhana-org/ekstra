@@ -168,6 +168,11 @@ They should not:
 
 Keep request/response-specific structs separate when the API shape differs from the database model. For example, a `CreateUserRequest` may include a password, but the `User` model should not expose one.
 
+Platform handlers use named request and response structs and map domain records
+to HTTP responses explicitly. Partial-update parsing preserves the difference
+between omitted fields and a description explicitly cleared with `null` or an
+empty string. The platform decoder retains strict JSON and request-size checks.
+
 ## `internal/repository`
 
 Repositories contain database queries for a specific domain.
@@ -237,6 +242,13 @@ Example responsibilities:
 
 Services sit between handlers and repositories when the logic is more than a simple database call.
 
+Like auth, platform services accept service-owned input structs, validate business
+rules, and construct repository input structs internally. Known repository errors
+are translated into service errors before handlers choose HTTP status codes.
+Each layer keeps its errors in its existing `errors.go` file. Platform service
+construction, types, validation, and related management operations are separated
+by responsibility.
+
 ## Request Flow
 
 A typical request should eventually flow like this:
@@ -273,6 +285,14 @@ Each migration should have:
 - A `.down.sql` file for rolling the change back.
 
 Do not create tables manually in application startup code. Schema changes should be captured in migrations.
+
+## Integration Tests
+
+Handler tests share an API fixture with explicit route wiring. The integration-only
+`internal/testutil` package provisions and cleans up a migrated database per
+fixture. Migration tests live in `migrations` and depend only on that database
+utility. See [TESTING.md](../TESTING.md) for the isolated runner and required test
+database permissions.
 
 ## Scripts
 

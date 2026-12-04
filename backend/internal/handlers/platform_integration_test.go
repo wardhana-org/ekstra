@@ -31,7 +31,7 @@ func decodedPlatform(t *testing.T, r *httptest.ResponseRecorder) models.Platform
 }
 
 func TestPlatformCreateEditAndPublicVisibility(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	requireStatus(t, f.request("GET", "/me/platform", nil, access), 404)
 	r := f.request("POST", "/platforms", platformBody(" My platform ", " My-Platform "), access)
@@ -81,7 +81,7 @@ func TestPlatformCreateEditAndPublicVisibility(t *testing.T) {
 }
 
 func TestPlatformValidationAndImmutableFields(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	for _, body := range [][]byte{
 		[]byte("{"), []byte("null"), []byte(`{"name":"Valid","slug":"valid"} {}`),
@@ -111,8 +111,61 @@ func TestPlatformValidationAndImmutableFields(t *testing.T) {
 	requireStatus(t, r, 415)
 }
 
+func TestPlatformPartialUpdateFieldPresence(t *testing.T) {
+	fixture := newAPIFixture(t)
+	access, _ := fixture.register(t)
+	created := fixture.request("POST", "/platforms", platformBody("Original", "original"), access)
+	requireStatus(t, created, http.StatusCreated)
+	original := decodedPlatform(t, created)
+
+	var payload struct {
+		Platform map[string]json.RawMessage `json:"platform"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	fields := []string{"id", "owner_user_id", "name", "slug", "description", "is_public", "status", "created_at", "updated_at"}
+	if len(payload.Platform) != len(fields) {
+		t.Fatal("owner response fields changed")
+	}
+	for _, field := range fields {
+		if payload.Platform[field] == nil {
+			t.Fatalf("owner response omitted %s", field)
+		}
+	}
+
+	cases := []struct {
+		name        string
+		body        string
+		description string
+	}{
+		{"omitted description", `{"is_public":true}`, "My creative work"},
+		{"null description", `{"description":null}`, ""},
+		{"replacement description", `{"description":" New description "}`, "New description"},
+		{"empty description", `{"description":""}`, ""},
+		{"whitespace description", `{"description":" \n "}`, ""},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			response := fixture.request("PATCH", "/me/platform", []byte(testCase.body), access)
+			requireStatus(t, response, http.StatusOK)
+			platform := decodedPlatform(t, response)
+			if platform.ID != original.ID || platform.OwnerUserID != original.OwnerUserID || platform.Name != original.Name || platform.Slug != original.Slug || !platform.IsPublic {
+				t.Fatal("partial update changed an omitted field")
+			}
+			if testCase.description == "" {
+				if platform.Description != nil {
+					t.Fatal("explicit clearing did not store a null description")
+				}
+			} else if platform.Description == nil || *platform.Description != testCase.description {
+				t.Fatal("description update semantics changed")
+			}
+		})
+	}
+}
+
 func TestPlatformOwnerIsolationAndAccountStatus(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	first, refresh := f.register(t)
 	requireStatus(t, f.request("POST", "/platforms", platformBody("First private", "first"), first), 201)
 	other := f.request("POST", "/auth/register", credentials("second@example.com", "second", testPassword))
@@ -145,7 +198,7 @@ func TestPlatformOwnerIsolationAndAccountStatus(t *testing.T) {
 }
 
 func TestInactivePlatformIsReadOnlyAndHidden(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	requireStatus(t, f.request("POST", "/platforms", platformBody("Original", "original"), access), 201)
 	f.exec(t, "UPDATE platforms SET status='suspended', is_public=true")
@@ -162,7 +215,7 @@ func TestInactivePlatformIsReadOnlyAndHidden(t *testing.T) {
 func TestPlatformCreationConflicts(t *testing.T) {
 	for _, sameOwner := range []bool{true, false} {
 		t.Run(fmt.Sprintf("same owner %v", sameOwner), func(t *testing.T) {
-			f := newAuthFixture(t)
+			f := newAPIFixture(t)
 			first, _ := f.register(t)
 			second := first
 			if !sameOwner {
@@ -221,7 +274,7 @@ func TestPlatformCreationConflicts(t *testing.T) {
 }
 
 func TestPlatformDatabaseFailurePreservesSession(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	f.db.Close()
 	for _, request := range []struct {

@@ -8,6 +8,7 @@ import (
 	"github.com/wardhana-org/ekstra/backend/internal/config"
 	"github.com/wardhana-org/ekstra/backend/internal/database"
 	"github.com/wardhana-org/ekstra/backend/internal/handlers"
+	"github.com/wardhana-org/ekstra/backend/internal/middleware"
 	"github.com/wardhana-org/ekstra/backend/internal/repository"
 	"github.com/wardhana-org/ekstra/backend/internal/services"
 )
@@ -41,13 +42,15 @@ func main() {
 	// create repositories
 	userRepository := repository.NewUserRepository(db)
 	authRepository := repository.NewAuthRepository(db)
+	platformRepository := repository.NewPlatformRepository(db)
 
 	// create services
 	authService := services.NewAuthService(userRepository, authRepository)
+	platformService := services.NewPlatformService(platformRepository)
 
 	// create handlers
 	webAuthHandler := handlers.NewWebAuthHandler(authService, authCookieConfig)
-	platformService := services.NewPlatformService(repository.NewPlatformRepository(db))
+	platformHandler := handlers.NewPlatformHandler(platformService)
 
 	// register routes
 	router.GET("/live", handlers.Live())
@@ -57,7 +60,12 @@ func main() {
 	router.GET("/auth/me", webAuthHandler.Me)
 	router.POST("/auth/refresh", webAuthHandler.Refresh)
 	router.POST("/auth/logout", webAuthHandler.Logout)
-	handlers.RegisterPlatformRoutes(router, authService, platformService, authCookieConfig)
+	router.GET("/public/platforms/:slug", platformHandler.Public)
+
+	creatorRoutes := router.Group("", middleware.RequireActiveUser(authService, authCookieConfig.AccessTokenName))
+	creatorRoutes.POST("/platforms", platformHandler.Create)
+	creatorRoutes.GET("/me/platform", platformHandler.Owned)
+	creatorRoutes.PATCH("/me/platform", platformHandler.Update)
 
 	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatal("failed to start server: ", err)

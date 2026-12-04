@@ -32,10 +32,17 @@ node scripts/test-auth.mjs
 
 The runner creates a uniquely named PostgreSQL container, with its data in
 temporary memory storage and its port bound to loopback. It uses separate databases
-for API and browser tests. API fixtures create and drop their own schemas, applying
-all checked-in migrations. The integration database name must start with
-`ekstra_auth_test_`; an explicit integration test run fails if the test database
-configuration is missing instead of silently skipping it.
+for integration-test administration and browser tests. The shared integration
+utility creates a separate `ekstra_auth_test_fixture_*` database for each fixture,
+applies all checked-in migrations, then closes its connections and drops that
+database in test cleanup. Database-level isolation keeps migration catalog checks
+independent even when different test packages run concurrently.
+
+`TEST_DATABASE_URL` must identify an administration database whose name starts
+with `ekstra_auth_test_`. Its role needs `CREATEDB` and permission to remove its
+own test databases; the runner's disposable PostgreSQL instance provides these.
+Explicit integration runs fail if configuration is missing instead of silently
+skipping tests. A failed test runs the same cleanup as a passing test.
 
 The runner lints and builds the frontend, runs Go tests and `go vet`, then starts
 temporary API, proxy, and standalone Next.js processes on available loopback ports.
@@ -58,6 +65,12 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 | Creator platform units | Name length and Unicode boundaries, lowercase slug normalization and URL-safe syntax, description normalization |
 | Creator platform API/PostgreSQL | Private creation defaults, strict JSON and body limits, owner isolation, active-account checks, immutable fields, partial edits, immediate visibility changes, minimal public responses, concurrent ownership/slug conflicts, inactive platforms, generic database failures |
 | Creator platform browser | Private creation, saved-details editing, launch/hide, escaped profile text, fixed slug, duplicate slug feedback, login/registration return paths, creator session renewal, outage retry, and no automatic mutation replay |
+
+Handler tests use a neutral API fixture and explicit route wiring. Ownership
+constraint and migration rollback tests live alongside migrations and use the
+database utility directly, without starting an auth or HTTP fixture. Focused
+service tests verify repository-error translation; API regressions preserve
+omitted/null/empty PATCH semantics and the existing response fields.
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping

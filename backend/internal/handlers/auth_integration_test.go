@@ -3,170 +3,35 @@
 package handlers
 
 import (
-	"bytes"
-	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/wardhana-org/ekstra/backend/internal/auth"
 	"github.com/wardhana-org/ekstra/backend/internal/repository"
-	"github.com/wardhana-org/ekstra/backend/internal/services"
 )
 
 const testPassword = "integration-password-123"
-
-type authFixture struct {
-	db     *pgxpool.Pool
-	router http.Handler
-}
-
-// The integration build tag deliberately fails without a test DB instead of
-// silently skipping security tests. Each test owns and drops a fresh schema.
-func newAuthFixture(t *testing.T) *authFixture {
-	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("TEST_DATABASE_URL is required; use the isolated auth test runner")
-	}
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal("parse test database configuration")
-	}
-	if !strings.HasPrefix(cfg.ConnConfig.Database, "ekstra_auth_test_") {
-		t.Fatal("integration database name must start with ekstra_auth_test_")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal("parse test database configuration")
-	}
-	t.Cleanup(admin.Close)
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		t.Fatal(err)
-	}
-	schema := "auth_test_" + hex.EncodeToString(suffix[:])
-	identifier := pgx.Identifier{schema}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+identifier); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+identifier+" CASCADE"); err != nil {
-			t.Errorf("clean test schema: %v", err)
-		}
-	})
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "10000"
-	db, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	_, source, _, _ := runtime.Caller(0)
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(source), "../../migrations/*.up.sql"))
-	if err != nil || len(files) == 0 {
-		t.Fatal("cannot find test migrations")
-	}
-	for _, file := range files {
-		sql, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("apply %s: %v", filepath.Base(file), err)
-		}
-	}
-	authService := services.NewAuthService(repository.NewUserRepository(db), repository.NewAuthRepository(db))
-	h := NewWebAuthHandler(authService, DefaultAuthCookieConfig())
-	r := gin.New()
-	if err := r.SetTrustedProxies(nil); err != nil {
-		t.Fatal(err)
-	}
-	r.POST("/auth/register", h.Register)
-	r.POST("/auth/login", h.Login)
-	r.GET("/auth/me", h.Me)
-	r.POST("/auth/refresh", h.Refresh)
-	r.POST("/auth/logout", h.Logout)
-	RegisterPlatformRoutes(r, authService, services.NewPlatformService(repository.NewPlatformRepository(db)), DefaultAuthCookieConfig())
-	return &authFixture{db: db, router: r}
-}
-
-func (f *authFixture) request(method, path string, body []byte, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "auth-integration-test")
-	for _, cookie := range cookies {
-		req.AddCookie(cookie)
-	}
-	r := httptest.NewRecorder()
-	f.router.ServeHTTP(r, req)
-	return r
-}
 
 func credentials(email, username, password string) []byte {
 	data, _ := json.Marshal(map[string]string{"email": email, "username": username, "password": password})
 	return data
 }
 
-func requireStatus(t *testing.T, r *httptest.ResponseRecorder, want int) {
-	t.Helper()
-	if r.Code != want {
-		t.Fatalf("status %d, want %d; body: %s", r.Code, want, r.Body.String())
-	}
-}
-
-func responseCookie(t *testing.T, r *httptest.ResponseRecorder, name string) *http.Cookie {
-	t.Helper()
-	for _, cookie := range r.Result().Cookies() {
-		if cookie.Name == name {
-			return cookie
-		}
-	}
-	t.Fatalf("missing %s cookie", name)
-	return nil
-}
-
-func (f *authFixture) register(t *testing.T) (*http.Cookie, *http.Cookie) {
+func (f *apiFixture) register(t *testing.T) (*http.Cookie, *http.Cookie) {
 	t.Helper()
 	r := f.request("POST", "/auth/register", credentials("user@example.com", "testuser", testPassword))
 	requireStatus(t, r, http.StatusCreated)
 	return responseCookie(t, r, "access_token"), responseCookie(t, r, "refresh_token")
 }
 
-func (f *authFixture) exec(t *testing.T, sql string, args ...any) {
-	t.Helper()
-	if _, err := f.db.Exec(t.Context(), sql, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (f *authFixture) count(t *testing.T, sql string, args ...any) int {
-	t.Helper()
-	var n int
-	if err := f.db.QueryRow(t.Context(), sql, args...).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
-}
-
 func TestAuthRegistrationPersistsOnlySecretsHashes(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	r := f.request("POST", "/auth/register", credentials("User@Example.com", "testuser", testPassword))
 	requireStatus(t, r, 201)
 	var body map[string]map[string]any
@@ -204,7 +69,7 @@ func TestAuthRegistrationPersistsOnlySecretsHashes(t *testing.T) {
 }
 
 func TestAuthInvalidRequestsDoNotCreateAccounts(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	for name, body := range map[string][]byte{
 		"malformed JSON": []byte("{"), "missing fields": []byte("{}"),
 		"bad email":         credentials("bad", "user", testPassword),
@@ -226,7 +91,7 @@ func TestAuthInvalidRequestsDoNotCreateAccounts(t *testing.T) {
 }
 
 func TestAuthDuplicatesAndLoginFailures(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	for _, body := range [][]byte{credentials("USER@example.com", "otheruser", testPassword), credentials("other@example.com", "testuser", testPassword)} {
 		r := f.request("POST", "/auth/register", body)
@@ -270,7 +135,7 @@ func TestAuthTokenAndSessionExpiry(t *testing.T) {
 		{"revoked session", "UPDATE auth_sessions SET revoked_at=now()", 401, 401},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newAuthFixture(t)
+			f := newAPIFixture(t)
 			access, refresh := f.register(t)
 			f.exec(t, tc.sql)
 			requireStatus(t, f.request("GET", "/auth/me", nil, access), tc.me)
@@ -288,7 +153,7 @@ func TestAuthTokenAndSessionExpiry(t *testing.T) {
 }
 
 func TestAuthTokenTypesAndUnknownTokens(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, refresh := f.register(t)
 	for _, cookie := range []*http.Cookie{nil, {Name: "access_token", Value: "unknown"}, {Name: "access_token", Value: refresh.Value}} {
 		if cookie == nil {
@@ -305,7 +170,7 @@ func TestAuthTokenTypesAndUnknownTokens(t *testing.T) {
 }
 
 func TestAuthConcurrentRefreshAndReuse(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	initialAccess, initialRefresh := f.register(t)
 	start := make(chan struct{})
 	results := make(chan *httptest.ResponseRecorder, 2)
@@ -361,7 +226,7 @@ func TestAuthConcurrentRefreshAndReuse(t *testing.T) {
 }
 
 func TestAuthRefreshRespectsAbsoluteLifetime(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	_, refresh := f.register(t)
 	f.exec(t, "UPDATE auth_sessions SET absolute_expires_at=now()+interval '60 seconds'")
 	r := f.request("POST", "/auth/refresh", nil, refresh)
@@ -379,7 +244,7 @@ func TestAuthRefreshRespectsAbsoluteLifetime(t *testing.T) {
 }
 
 func TestAuthLogoutRevokesOnlyCurrentSession(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	firstAccess, firstRefresh := f.register(t)
 	login := f.request("POST", "/auth/login", credentials("user@example.com", "", testPassword))
 	requireStatus(t, login, 200)
@@ -403,7 +268,7 @@ func TestAuthLogoutRevokesOnlyCurrentSession(t *testing.T) {
 }
 
 func TestAuthRefreshFailureRollsBackTransaction(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, refresh := f.register(t)
 	now := time.Now().UTC()
 	_, err := repository.NewAuthRepository(f.db).RotateRefreshToken(t.Context(), repository.RotateRefreshTokenInput{
@@ -442,7 +307,7 @@ func TestAuthCookieProductionAttributes(t *testing.T) {
 }
 
 func TestAuthDatabaseFailureReturnsGenericError(t *testing.T) {
-	f := newAuthFixture(t)
+	f := newAPIFixture(t)
 	access, refresh := f.register(t)
 	f.db.Close()
 	for _, r := range []*httptest.ResponseRecorder{f.request("GET", "/auth/me", nil, access), f.request("POST", "/auth/refresh", nil, refresh), f.request("POST", "/auth/logout", nil, refresh), f.request("POST", "/auth/login", credentials("user@example.com", "", testPassword))} {
