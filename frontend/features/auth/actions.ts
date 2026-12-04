@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { applyAuthCookies, getResponseError, requestAuth } from "./api";
 import { getSession } from "./session";
-import { getReturnPath } from "./return-path";
+import { getReturnPath, withReturnPath } from "./return-path";
 
 function field(data: FormData, name: string): string {
   const value = data.get(name);
@@ -11,34 +11,36 @@ function field(data: FormData, name: string): string {
 }
 
 export async function login(data: FormData): Promise<never> {
+  const next = getReturnPath(field(data, "next"));
   const email = field(data, "email").trim().toLowerCase();
   const password = field(data, "password");
-  if (!email || !password) redirect("/login?error=required");
-  if (email.length > 255 || new TextEncoder().encode(password).length > 1024) redirect("/login?error=invalid");
+  if (!email || !password) redirect(withReturnPath("/login?error=required", next));
+  if (email.length > 255 || new TextEncoder().encode(password).length > 1024) redirect(withReturnPath("/login?error=invalid", next));
   const response = await requestAuth("login", { email, password });
-  if (!response) redirect("/login?error=service");
-  if (!response.ok) redirect(`/login?error=${response.status === 401 ? "credentials" : response.status === 400 ? "invalid" : "service"}`);
+  if (!response) redirect(withReturnPath("/login?error=service", next));
+  if (!response.ok) redirect(withReturnPath(`/login?error=${response.status === 401 ? "credentials" : response.status === 400 ? "invalid" : "service"}`, next));
   await applyAuthCookies(response);
-  redirect("/account");
+  redirect(next);
 }
 
 export async function register(data: FormData): Promise<never> {
+  const next = getReturnPath(field(data, "next"));
   const email = field(data, "email").trim().toLowerCase();
   const username = field(data, "username").trim();
   const password = field(data, "password");
-  if (!email || !username || !password) redirect("/register?error=registration");
-  if (email.length > 255 || username.length > 100) redirect("/register?error=invalid");
-  if (Array.from(password).length < 12 || new TextEncoder().encode(password).length > 1024) redirect("/register?error=password");
-  if (password !== field(data, "confirmPassword")) redirect("/register?error=confirmation");
+  if (!email || !username || !password) redirect(withReturnPath("/register?error=registration", next));
+  if (email.length > 255 || username.length > 100) redirect(withReturnPath("/register?error=invalid", next));
+  if (Array.from(password).length < 12 || new TextEncoder().encode(password).length > 1024) redirect(withReturnPath("/register?error=password", next));
+  if (password !== field(data, "confirmPassword")) redirect(withReturnPath("/register?error=confirmation", next));
   const response = await requestAuth("register", { email, username, password });
-  if (!response) redirect("/register?error=service");
+  if (!response) redirect(withReturnPath("/register?error=service", next));
   if (!response.ok) {
     const error = await getResponseError(response);
     const code = error === "email already registered" ? "email" : error === "username already used" ? "username" : response.status === 400 ? "invalid" : "service";
-    redirect(`/register?error=${code}`);
+    redirect(withReturnPath(`/register?error=${code}`, next));
   }
   await applyAuthCookies(response);
-  redirect("/account");
+  redirect(next);
 }
 
 export async function logout(): Promise<never> {
@@ -60,7 +62,7 @@ export async function refreshSession(data: FormData): Promise<never> {
   if (response.status === 409) redirect(`/session?error=conflict${suffix}`);
   if (response.status === 401) {
     await applyAuthCookies(response);
-    redirect("/login?notice=expired");
+    redirect(withReturnPath("/login?notice=expired", next));
   }
   if (!response.ok) redirect(`/session?error=service${suffix}`);
   await applyAuthCookies(response);

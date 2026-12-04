@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requestAuth } from "./api";
 import type { Session, User } from "./types";
+import { getReturnPath, withReturnPath } from "./return-path";
 
 function isUser(value: unknown): value is User {
   if (!value || typeof value !== "object") return false;
@@ -29,9 +30,9 @@ export const getSession = cache(async (): Promise<Session> => {
   return { status: "unavailable" };
 });
 
-export async function checkAuthPage(): Promise<Session> {
+export async function checkAuthPage(next: unknown = "/account"): Promise<Session> {
   const session = await getSession();
-  if (session.status === "authenticated") redirect("/account");
-  if (session.status === "refresh") redirect("/session");
+  if (session.status === "authenticated") redirect(getReturnPath(next));
+  if (session.status === "refresh") redirect(withReturnPath("/session", next));
   return session;
 }

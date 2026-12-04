@@ -1,10 +1,11 @@
 import { login, register } from "../actions";
 
-interface AuthFormProps { mode: "login" | "register"; }
+interface AuthFormProps { mode: "login" | "register"; next?: string; }
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({ mode, next = "/account" }: AuthFormProps) {
   const creating = mode === "register";
   return <form action={creating ? register : login}>
+    <input type="hidden" name="next" value={next} />
     <p>
       <label htmlFor="email">Email</label>
       <input id="email" name="email" type="email" autoComplete="email" maxLength={255} required />

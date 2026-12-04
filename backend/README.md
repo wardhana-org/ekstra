@@ -232,7 +232,7 @@ Example responsibilities:
 
 - Registering a user.
 - Hashing a password.
-- Creating a platform and assigning the owner role.
+- Creating a platform with ownership derived from the authenticated user.
 - Checking whether a user can perform an action.
 
 Services sit between handlers and repositories when the logic is more than a simple database call.

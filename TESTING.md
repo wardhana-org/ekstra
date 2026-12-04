@@ -1,10 +1,11 @@
-# Authentication tests
+# Authentication and creator platform tests
 
 The permanent suite checks auth at three levels. Unit tests exercise password
 hashing, password limits, malformed hashes, and token generation. API integration
 tests run the actual handlers, services, repositories, and migrations against
 PostgreSQL. Browser tests exercise the production Next.js build against the real
-Go API, both with JavaScript enabled and disabled.
+Go API, both with JavaScript enabled and disabled. The same runner includes creator
+platform unit, database/API, and browser tests.
 
 ## Run the complete suite
 
@@ -54,11 +55,16 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 | Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest |
 | API and PostgreSQL | Registration validation and duplicates, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
+| Creator platform units | Name length and Unicode boundaries, lowercase slug normalization and URL-safe syntax, description normalization |
+| Creator platform API/PostgreSQL | Private creation defaults, strict JSON and body limits, owner isolation, active-account checks, immutable fields, partial edits, immediate visibility changes, minimal public responses, concurrent ownership/slug conflicts, inactive platforms, generic database failures |
+| Creator platform browser | Private creation, saved-details editing, launch/hide, escaped profile text, fixed slug, duplicate slug feedback, login/registration return paths, creator session renewal, outage retry, and no automatic mutation replay |
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping
 the shared API or interfering with other tests. That proxy lives under
 `frontend/tests/support` and is started only by the test runner.
+It can also reject one token's platform mutation with HTTP 401 to verify that
+session recovery never automatically replays an edit.
 
 Tests use fresh browser contexts and unique users. Assertions wait for visible
 outcomes; they do not use arbitrary sleeps. The reuse test changes the persisted

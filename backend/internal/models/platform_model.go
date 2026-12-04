@@ -2,6 +2,14 @@ package models
 
 import "time"
 
+// PublicPlatform contains only fields safe to expose to anonymous visitors.
+type PublicPlatform struct {
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	Slug        string  `json:"slug"`
+	Description *string `json:"description"`
+}
+
 type Platform struct {
 	ID          int64     `json:"id" db:"id"`
 	OwnerUserID int64     `json:"owner_user_id" db:"owner_user_id"`

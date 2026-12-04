@@ -47,6 +47,7 @@ func main() {
 
 	// create handlers
 	webAuthHandler := handlers.NewWebAuthHandler(authService, authCookieConfig)
+	platformService := services.NewPlatformService(repository.NewPlatformRepository(db))
 
 	// register routes
 	router.GET("/live", handlers.Live())
@@ -56,6 +57,7 @@ func main() {
 	router.GET("/auth/me", webAuthHandler.Me)
 	router.POST("/auth/refresh", webAuthHandler.Refresh)
 	router.POST("/auth/logout", webAuthHandler.Logout)
+	handlers.RegisterPlatformRoutes(router, authService, platformService, authCookieConfig)
 
 	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatal("failed to start server: ", err)

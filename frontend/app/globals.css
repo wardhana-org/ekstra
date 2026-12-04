@@ -14,16 +14,16 @@ form {
   max-width: 26rem;
 }
 
-label, input {
+label, input, textarea {
   display: block;
 }
 
-input, button {
+input, textarea, button {
   box-sizing: border-box;
   max-width: 100%;
   font: inherit;
 }
 
-input {
+input, textarea {
   width: 100%;
 }

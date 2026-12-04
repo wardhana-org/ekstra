@@ -92,7 +92,8 @@ func newAuthFixture(t *testing.T) *authFixture {
 			t.Fatalf("apply %s: %v", filepath.Base(file), err)
 		}
 	}
-	h := NewWebAuthHandler(services.NewAuthService(repository.NewUserRepository(db), repository.NewAuthRepository(db)), DefaultAuthCookieConfig())
+	authService := services.NewAuthService(repository.NewUserRepository(db), repository.NewAuthRepository(db))
+	h := NewWebAuthHandler(authService, DefaultAuthCookieConfig())
 	r := gin.New()
 	if err := r.SetTrustedProxies(nil); err != nil {
 		t.Fatal(err)
@@ -102,6 +103,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	r.GET("/auth/me", h.Me)
 	r.POST("/auth/refresh", h.Refresh)
 	r.POST("/auth/logout", h.Logout)
+	RegisterPlatformRoutes(r, authService, services.NewPlatformService(repository.NewPlatformRepository(db)), DefaultAuthCookieConfig())
 	return &authFixture{db: db, router: r}
 }
 

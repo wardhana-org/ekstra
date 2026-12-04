@@ -28,6 +28,7 @@ export default async function AccountPage({ searchParams }: AuthPageProps) {
       <dt>Account status</dt><dd>{session.user.status}</dd>
     </dl>
     <form action={logout}><button type="submit">Log out</button></form>
+    <p><a href="/creator">Creator dashboard</a></p>
     <p><a href="/">Back to home</a></p>
   </>;
 }

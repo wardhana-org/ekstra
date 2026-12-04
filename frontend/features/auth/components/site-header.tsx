@@ -9,6 +9,7 @@ export async function SiteHeader() {
       <li><a href="/">Home</a></li>
       {session.status === "authenticated" ? <>
         <li><a href="/account">My account</a></li>
+        <li><a href="/creator">Creator dashboard</a></li>
         <li><form action={logout}><button type="submit">Log out</button></form></li>
       </> : <>
         <li><a href="/login">Log in</a></li>

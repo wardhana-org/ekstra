@@ -2,13 +2,13 @@
 
 Ekstra is an early-stage membership platform inspired by Patreon. The project
 currently provides the backend foundation for user authentication, platforms,
-and role-based access control, together with a plain public homepage and functional
-authentication views.
+and role-based access control, together with a plain public homepage, functional
+authentication views, and creator platform setup and management.
 
 > **Project status:** early development. Password authentication and secure
-> session rotation and frontend authentication views are implemented. Creator tools,
-> memberships, and payments are not yet implemented. Authentication has unit,
-> database integration, and browser tests.
+> session rotation, frontend authentication views, and creator platform setup are
+> implemented. Content publishing, memberships, and payments are not yet implemented.
+> Authentication and creator platforms have unit, database integration, and browser tests.
 
 ## Contents
 
@@ -74,13 +74,14 @@ Implemented:
 - PostgreSQL tables for users, platforms, RBAC, sessions, and tokens.
 - Liveness and database-readiness endpoints.
 - Plain homepage, registration, login, protected account view, logout, and session restoration.
+- Private creator platform creation, owner settings, manual public visibility, and public profile pages.
 - Local development and production-like Docker Compose configurations.
 - Permanent authentication tests and a GitHub Actions workflow; see [TESTING.md](TESTING.md).
 
 Not yet implemented:
 
 - Password reset and email verification workflows.
-- Platform creation and management APIs.
+- Platform operator invitations and permission management.
 - Membership tiers, subscriptions, and payments.
 - Creator content and member feeds.
 - Administrative interfaces.
@@ -298,7 +299,7 @@ See [`backend/.env.example`](backend/.env.example) for a local template.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `BACKEND_API_URL` | `http://localhost:8080` | Backend destination for server auth requests and Next.js API rewrites |
+| `BACKEND_API_URL` | `http://localhost:8080` | Backend destination for server API requests and Next.js API rewrites |
 
 The Compose files set this to the backend container address.
 
@@ -315,10 +316,36 @@ Through Nginx, backend routes are exposed under `/api`.
 | `GET` | `/api/auth/me` | Return the authenticated user |
 | `POST` | `/api/auth/refresh` | Rotate the refresh token and issue new cookies |
 | `POST` | `/api/auth/logout` | Revoke the current session and clear cookies |
+| `POST` | `/api/platforms` | Create the authenticated user's private creator platform |
+| `GET` | `/api/me/platform` | Return the authenticated owner's platform |
+| `PATCH` | `/api/me/platform` | Update the owner's details or visibility |
+| `GET` | `/api/public/platforms/:slug` | Return a public, active platform's public profile |
 
 The authentication endpoints use HTTP-only `access_token` and `refresh_token`
 cookies. Access tokens expire after 15 minutes, refresh tokens after 30 days,
 and sessions have a 90-day absolute lifetime.
+
+Platform owner endpoints require an authenticated, active user. Creation accepts
+`name`, `slug`, and optional `description`; the owner is always derived from the
+session. Responses use a `{ "platform": ... }` envelope. New platforms are private
+and active. Names have 1–255 characters; slugs have 1–255 ASCII letters/digits
+separated by single hyphens and are normalized to lowercase. Descriptions are
+plain text; blank descriptions are stored as `NULL`.
+
+`PATCH /api/me/platform` accepts `name`, `description`, and `is_public`; omitted
+fields remain unchanged. An empty or `null` description clears it. The slug,
+owner, ID, and status cannot be changed through these endpoints. Mutations require
+`application/json`, reject unknown fields, and have a 64 KiB body limit. Invalid
+input returns `400`, an invalid session `401`, disallowed management `403`, an
+absent platform `404`, ownership/slug conflicts `409`, oversized bodies `413`,
+and unsupported content types `415`. Unexpected service failures return a generic
+`500` without clearing authentication cookies.
+
+Non-active platforms are read-only for their owner. Public responses contain only
+`id`, `name`, `slug`, and `description`; private, non-active, and missing platforms
+all return `404`, including when the owner visits the public URL. Platform API and
+frontend reads are uncached, so subsequent requests immediately reflect visibility
+changes. Apply migrations through `000008` before using these endpoints.
 
 ## Database schema
 
@@ -686,7 +713,7 @@ Near-term work includes:
 1. Expand regression coverage as authentication and creator features grow.
 2. Enforce account status and add authentication abuse protection.
 3. Add password reset and email verification workflows.
-4. Implement platform creation and management.
+4. Implement platform operator invitations and permissions.
 5. Define membership tiers and subscription behavior.
 6. Select and integrate a payment provider.
 7. Add creator publishing and member-facing content.

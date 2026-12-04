@@ -13,8 +13,8 @@ export default function HomePage() {
     </section>
     <section aria-labelledby="getting-started">
       <h2 id="getting-started">Getting started</h2>
-      <p>You can create an account, log in, and manage your session today.
-        Creator platforms, publishing, and memberships are coming next.</p>
+      <p>You can create an account, set up your creator platform, and launch its public page today.
+        Content publishing and memberships are coming next.</p>
     </section>
   </>;
 }

@@ -12,7 +12,7 @@ for (const value of [process.env.AUTH_TEST_BASE_URL, process.env.AUTH_TEST_API_U
 }
 
 export default defineConfig({
-  testDir: "./tests/auth",
+  testDir: "./tests",
   fullyParallel: true,
   forbidOnly: true,
   retries: 0,

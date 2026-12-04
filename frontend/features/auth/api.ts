@@ -1,33 +1,13 @@
 import "server-only";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { requestBackend } from "@/lib/backend";
 
 const authCookieNames = new Set(["access_token", "refresh_token"]);
 type AuthEndpoint = "login" | "register" | "me" | "refresh" | "logout";
 
 export async function requestAuth(endpoint: AuthEndpoint, body?: Record<string, string>): Promise<Response | null> {
-  const cookieStore = await cookies();
-  const incomingHeaders = await headers();
-  const outgoingHeaders = new Headers({ Accept: "application/json" });
-  outgoingHeaders.set("Cookie", cookieStore.getAll()
-    .filter((cookie) => authCookieNames.has(cookie.name))
-    .map((cookie) => `${cookie.name}=${cookie.value}`).join("; "));
-  const userAgent = incomingHeaders.get("user-agent");
-  if (userAgent) outgoingHeaders.set("User-Agent", userAgent);
-  if (body) outgoingHeaders.set("Content-Type", "application/json");
-  try {
-    const base = (process.env.BACKEND_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
-    return await fetch(`${base}/auth/${endpoint}`, {
-      method: endpoint === "me" ? "GET" : "POST",
-      headers: outgoingHeaders,
-      body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(8_000),
-    });
-  } catch {
-    return null;
-  }
+  return requestBackend(`/auth/${endpoint}`, { method: endpoint === "me" ? "GET" : "POST", body });
 }
 
 // Next's public response-cookie API preserves expiry, domain, Secure and SameSite.

@@ -70,7 +70,9 @@ try {
   temporary = await mkdtemp(path.join(os.tmpdir(), "ekstra-auth-test-"));
   console.log("Starting an isolated, temporary PostgreSQL database...");
   await run("docker", ["run", "--detach", "--name", container, "--tmpfs", "/var/lib/postgresql", "-p", "127.0.0.1::5432", "-e", "POSTGRES_PASSWORD=auth_test_only", "-e", "POSTGRES_DB=ekstra_auth_test_e2e", "postgres:18-alpine"], { capture: true });
-  await waitFor(async () => { await run("docker", ["exec", container, "pg_isready", "-U", "postgres", "-d", "ekstra_auth_test_e2e"], { capture: true }); return true; }, "PostgreSQL");
+  // The entrypoint briefly runs a socket-only server while initializing databases.
+  // Verify the intended database over TCP so that temporary server cannot pass.
+  await waitFor(async () => { await run("docker", ["exec", container, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "ekstra_auth_test_e2e", "-tAc", "SELECT 1"], { capture: true }); return true; }, "PostgreSQL");
   const binding = await run("docker", ["port", container, "5432/tcp"], { capture: true });
   const dbPort = binding.split(":").at(-1);
   await run("docker", ["exec", container, "psql", "-U", "postgres", "-d", "ekstra_auth_test_e2e", "-v", "ON_ERROR_STOP=1", "-c", "CREATE DATABASE ekstra_auth_test_integration"], { capture: true });

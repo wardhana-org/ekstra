@@ -1,4 +1,4 @@
-name: Authentication tests
+name: Authentication and creator platform tests
 on:
   push:
   pull_request:
