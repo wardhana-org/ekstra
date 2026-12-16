@@ -225,6 +225,11 @@ It should not:
 - Run unrelated database workflows.
 - Return normal feature responses.
 
+The API applies Go's cross-origin protection before auth and platform handlers.
+Login, registration, and platform mutations with a JSON body require
+`Content-Type: application/json`. See the [backend connection map](../docs/map/objects/backend-connection.md)
+for the modern browser policy and proxy requirements.
+
 ## Future Packages
 
 These packages are not required for every feature, but they become useful as the backend grows.

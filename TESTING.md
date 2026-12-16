@@ -44,10 +44,13 @@ own test databases; the runner's disposable PostgreSQL instance provides these.
 Explicit integration runs fail if configuration is missing instead of silently
 skipping tests. A failed test runs the same cleanup as a passing test.
 
-The runner lints and builds the frontend, runs Go tests and `go vet`, then starts
-temporary API, proxy, and standalone Next.js processes on available loopback ports.
+The runner lints and builds the frontend, runs Go tests and `go vet`, and checks
+the local Nginx configuration in a disposable container. Nginx uses echo
+upstreams to verify the public host and port, forwarded host, source headers,
+and API prefix handling. The runner starts temporary API, proxy, and standalone
+Next.js processes on available loopback ports for the browser suite.
 It does not connect to the development database or reuse existing app servers.
-It stops its processes and removes its container and temporary executable after
+It stops its processes and removes its containers and temporary files after
 success, failure, or Ctrl+C. A forcibly terminated runner may require removing the
 `ekstra-auth-test-<uuid>` container manually. Docker's downloaded image cache remains.
 Do not run the suite alongside a development process that shares `frontend/.next`.
@@ -62,6 +65,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 | Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest |
 | API and PostgreSQL | Registration validation and duplicates, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
+| Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
 | Creator platform units | Name length and Unicode boundaries, lowercase slug normalization and URL-safe syntax, description normalization |
 | Creator platform API/PostgreSQL | Private creation defaults, strict JSON and body limits, owner isolation, active-account checks, immutable fields, partial edits, immediate visibility changes, minimal public responses, concurrent ownership/slug conflicts, inactive platforms, generic database failures |
 | Creator platform browser | Private creation, saved-details editing, launch/hide, escaped profile text, fixed slug, duplicate slug feedback, login/registration return paths, creator session renewal, outage retry, and no automatic mutation replay |

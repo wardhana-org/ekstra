@@ -1,0 +1,75 @@
+---
+type: object
+title: Creator platform
+description: Owner-managed creator identity, profile and public visibility.
+cluster: core
+universe: live
+status: verified
+verified_on: 2026-12-16
+verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
+entity: backend/internal/models/platform_model.go
+sources: ["backend/internal/models/platform_model.go", "backend/internal/handlers/platform_handler.go", "backend/internal/handlers/platform_request.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/platform_types.go", "backend/internal/services/platform_management_service.go", "backend/internal/services/platform_validation.go", "backend/internal/repository/platform_repository.go", "backend/internal/middleware/auth.go", "backend/migrations/000008_enforce_single_platform_owner.up.sql", "frontend/features/platforms/types.ts", "frontend/features/platforms/api.ts", "frontend/features/platforms/actions.ts"]
+---
+
+# Creator platform
+
+`Platform` is the creator's owned profile; `PublicPlatform` is the smaller
+anonymous response shape.
+
+## Why this shape
+
+Ownership comes from authenticated user state. Database uniqueness enforces one
+platform per user even under concurrent creation; public responses expose a
+deliberate subset instead of leaking the owner-management record.
+
+## Shape
+
+- [Platform types](../../../backend/internal/models/platform_model.go#L5) separate
+  public fields from ownership, visibility, status and timestamps.
+- [Create handler](../../../backend/internal/handlers/platform_handler.go#L35)
+  derives the owner from middleware. [Creation](../../../backend/internal/repository/platform_repository.go#L56)
+  defaults to private and active; [migration 000008](../../../backend/migrations/000008_enforce_single_platform_owner.up.sql#L1)
+  enforces unique ownership.
+- [Platform decoding](../../../backend/internal/handlers/platform_request.go#L17)
+  uses the shared [JSON media-type check](../../../backend/internal/handlers/json_request.go#L10).
+  [Update field parsing](../../../backend/internal/handlers/platform_request.go#L45)
+  distinguishes omission from explicit description clearing. The
+  [service](../../../backend/internal/services/platform_management_service.go#L40)
+  passes partial updates to [owner-scoped SQL](../../../backend/internal/repository/platform_repository.go#L84).
+- [Public lookup](../../../backend/internal/repository/platform_repository.go#L103)
+  requires a public, active platform. [Frontend reads](../../../frontend/features/platforms/api.ts#L30)
+  distinguish missing, forbidden and service-unavailable responses.
+
+## Connected to
+
+- **owns:** creator identity/profile and visibility rules.
+- **owned-by:** authenticated owner user, enforced through [authentication](authentication.md).
+- **joins:** [backend connection](backend-connection.md) for frontend reads/mutations.
+- **looks-like-but-is-not:** creator content, subscriptions, an operator team or payment account.
+- **processes:** [creation](../processes/create-platform.md) and
+  [visibility](../processes/change-platform-visibility.md).
+
+## If you change this
+
+- **Hits:** profile shape affects Go response projection, frontend types/validators
+  and rendering. Ownership/cardinality affects service checks, SQL constraints,
+  creator routing and concurrent-creation tests. Visibility affects public lookup,
+  settings actions and launch/hide tests.
+- **Does not hit:** changing a profile description does not alter token rotation;
+  making a platform public does not publish content or grant paid access.
+
+## Surfaces
+
+| Surface | Role |
+| --- | --- |
+| Creator pages and server actions | Read/manage the owner's platform |
+| Go platform handler/service/repository | Validate, project and persist |
+| Public profile page | Reads the public projection by slug |
+
+## See
+
+- Source: [Platform model](../../../backend/internal/models/platform_model.go#L13).
+- Checks: [platform API tests](../../../backend/internal/handlers/platform_integration_test.go#L33),
+  [ownership/migration tests](../../../backend/migrations/platform_ownership_integration_test.go#L36),
+  [browser tests](../../../frontend/tests/platforms/platforms.spec.ts#L14),
+  [test commands](../../../TESTING.md).

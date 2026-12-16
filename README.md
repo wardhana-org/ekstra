@@ -146,6 +146,10 @@ More detailed component conventions are documented in
 [`frontend/README.md`](frontend/README.md). Frontend code conventions are in
 [`frontend/AGENTS.md`](frontend/AGENTS.md).
 
+For source-backed feature navigation and change-impact guidance, start with the
+[system map](docs/map/AGENTS.md). Run `node docs/map/_tools/map.mjs check` to
+validate its links, generated indexes, and reviewed source revisions.
+
 ## Running locally
 
 ### Prerequisites

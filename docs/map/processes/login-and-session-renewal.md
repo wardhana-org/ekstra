@@ -1,0 +1,73 @@
+---
+type: process
+title: Login and session renewal
+description: Credential login, cookie application, expired-session recovery and conflict handling.
+universe: live
+status: verified
+verified_on: 2026-12-16
+verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
+sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "backend/internal/handlers/web_auth_handler.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
+consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
+produces: ["../objects/authentication.md"]
+---
+
+# Login and session renewal
+
+The browser obtains a database-backed session and recovers expired access through
+a separate refresh action.
+
+## Input → Movement → Output
+
+Input is credentials or an existing refresh cookie. Next.js calls the Go auth
+workflow, applies response cookies and routes to an allowed destination. Output
+is an authenticated page, a safe retry/recovery page, or a login prompt.
+
+## Why this shape
+
+Server Components read auth state; Server Actions write cookies. Concurrent
+rotation and service failures need distinct handling to preserve valid cookies.
+
+## Steps
+
+1. [Login action](../../../frontend/features/auth/actions.ts#L13) validates basic
+   input and calls the [auth adapter](../../../frontend/features/auth/api.ts#L9).
+2. [Go login handler](../../../backend/internal/handlers/web_auth_handler.go#L77)
+   runs after the [shared request-source check](../objects/backend-connection.md).
+   It checks the [JSON contract](../objects/authentication.md), calls
+   [password login](../../../backend/internal/services/auth_login_service.go#L12),
+   and returns auth cookies. Next.js [applies those cookies](../../../frontend/features/auth/api.ts#L15).
+3. [Session reading](../../../frontend/features/auth/session.ts#L18) interprets
+   `/auth/me`. A refresh cookie plus missing/invalid access routes through the
+   [session page](../../../frontend/app/session/page.tsx#L12).
+4. [Refresh action](../../../frontend/features/auth/actions.ts#L53) invokes
+   [Go refresh](../../../backend/internal/handlers/web_auth_handler.go#L201).
+   After the same request-source check, Go calls the
+   [token service](../../../backend/internal/services/auth_token_service.go#L50),
+   which runs [transactional rotation](../../../backend/internal/repository/auth_token_lifecycle_repository.go#L28).
+5. On 409 the action offers recovery without applying replacement/clear cookies;
+   on 401 it applies the backend's clearing cookies; on service failure it keeps
+   cookies. Success applies new cookies and redirects through the
+   [allowed return-path policy](../../../frontend/features/auth/return-path.ts#L1).
+
+## If you change this
+
+- **Hits:** auth actions, cookie parsing, session-page recovery and browser/API
+  tests. Changes to refresh race behavior require both Go and frontend review.
+- **Does not hit:** renewal does not replay a rejected creator-platform mutation;
+  that action returns to a safe GET as described in [visibility](change-platform-visibility.md).
+
+## Surfaces
+
+| Surface | Role |
+| --- | --- |
+| Browser / Next.js | Submit, apply cookies, interpret/recover session |
+| Go / PostgreSQL | Authenticate and rotate persisted session credentials |
+
+## See
+
+- Objects: [authentication](../objects/authentication.md), [transport](../objects/backend-connection.md).
+- Source: [auth actions](../../../frontend/features/auth/actions.ts#L13).
+- Checks: [concurrent refresh/reuse](../../../backend/internal/handlers/auth_integration_test.go#L172),
+  [cross-origin rejection](../../../backend/internal/handlers/csrf_integration_test.go#L12),
+  [browser renewal](../../../frontend/tests/auth/auth.spec.ts#L74),
+  [browser conflict](../../../frontend/tests/auth/auth.spec.ts#L97), [test commands](../../../TESTING.md).

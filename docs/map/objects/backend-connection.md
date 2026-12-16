@@ -1,0 +1,79 @@
+---
+type: object
+title: Backend connection
+description: Server-side Next.js requests and the browser API proxy boundary to Go.
+cluster: core
+universe: live
+status: verified
+verified_on: 2026-12-16
+verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
+entity: frontend/lib/backend.ts
+sources: ["frontend/lib/backend.ts", "frontend/features/auth/api.ts", "frontend/features/platforms/api.ts", "frontend/next.config.ts", "docker/nginx/local.conf", "backend/cmd/api/main.go", "backend/internal/middleware/csrf.go"]
+---
+
+# Backend connection
+
+`requestBackend` is the shared server-side transport to Go; Nginx/Next.js API
+rewrites are the separate browser-facing proxy path.
+
+## Why this shape
+
+Feature code shares cookie forwarding, no-store requests, timeouts and transport
+error handling. Go routes have no `/api` prefix; public proxy URLs do. Mixing
+these two address spaces breaks requests.
+
+## Shape
+
+- [requestBackend](../../../frontend/lib/backend.ts#L10) uses `BACKEND_API_URL`,
+  forwards only the auth cookies and user-agent for authenticated requests,
+  disables caching/redirect following and returns `null` for transport failures.
+- [Auth adapter](../../../frontend/features/auth/api.ts#L9) selects `/auth/*`
+  and request methods; [platform adapter](../../../frontend/features/platforms/api.ts#L44)
+  opts out of cookie forwarding for anonymous public-profile reads.
+- [Nginx](../../../docker/nginx/local.conf#L9) strips `/api/` when proxying to Go.
+  Both proxy locations preserve the public host and port, replace forwarded
+  host, and pass browser source headers through.
+  [Next.js rewrites](../../../frontend/next.config.ts#L6) cover `/api/*` when
+  Next.js is accessed directly. [Go wiring](../../../backend/cmd/api/main.go#L57)
+  owns the actual route registration.
+- [Go's request-source check](../../../backend/internal/middleware/csrf.go#L10)
+  runs before route handlers. It returns `403` on cross-origin mutations the
+  library detects using `Sec-Fetch-Site` or the `Origin` fallback. The modern
+  browser policy accepts requests missing both headers, as with Next.js server
+  calls. Both proxies need to preserve the browser signals for this check.
+  The Origin fallback compares the authority against the request Host. Through
+  the Next.js rewrite, that Host can be the upstream address, so modern browser
+  requests rely on `Sec-Fetch-Site` there.
+
+## Connected to
+
+- **owns:** request transport options and backend address selection.
+- **owned-by:** feature-specific auth/platform adapters and actions.
+- **joins:** [authentication](authentication.md) and [creator platforms](creator-platform.md).
+- **looks-like-but-is-not:** authentication policy or a client-side query cache.
+
+## If you change this
+
+- **Hits:** base URL, cookies, timeout or response behavior affect auth and platform
+  callers. Prefix changes affect both proxies and Go route wiring. Keep `null`
+  transport errors separate from HTTP 401/404 in callers.
+- **Hits:** browser request-source changes affect both API proxy paths and
+  mutations in auth and creator settings. Check ordinary Server Actions too.
+- **Does not hit:** a proxy destination change does not itself change platform
+  visibility SQL or token/session lifetime rules.
+
+## Surfaces
+
+| Surface | Role |
+| --- | --- |
+| Next.js server modules | Call the shared transport |
+| Browser via Nginx / Next.js rewrite | Reach `/api/*` routes |
+| Go API | Receives prefix-free routes |
+
+## See
+
+- Source: [requestBackend](../../../frontend/lib/backend.ts#L10).
+- Checks: [browser service-failure coverage](../../../frontend/tests/auth/auth.spec.ts#L119),
+  [platform outage coverage](../../../frontend/tests/platforms/platforms.spec.ts#L99),
+  [browser request-source coverage](../../../frontend/tests/auth/csrf.spec.ts#L3),
+  [test commands](../../../TESTING.md).
