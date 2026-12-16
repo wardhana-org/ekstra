@@ -1,10 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // Tests deliberately require the disposable test stack; no development URL fallback.
-if (!process.env.AUTH_TEST_BASE_URL || !process.env.AUTH_TEST_API_URL) {
-  throw new Error("Run the isolated auth test stack; see ../TESTING.md");
-}
-for (const value of [process.env.AUTH_TEST_BASE_URL, process.env.AUTH_TEST_API_URL]) {
+for (const value of [process.env.AUTH_TEST_BASE_URL, process.env.AUTH_TEST_API_URL, process.env.AUTH_TEST_DIRECT_API_URL]) {
+  if (!value) throw new Error("Run the isolated auth test stack; see ../TESTING.md");
   const url = new URL(value);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") {
     throw new Error("Auth tests require the isolated runner's loopback URLs");

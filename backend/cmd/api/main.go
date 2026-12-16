@@ -35,6 +35,7 @@ func main() {
 
 	//router init
 	router := gin.Default()
+	router.Use(middleware.ProtectAgainstCSRF())
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		log.Fatal("failed to configure trusted proxies: ", err)
 	}

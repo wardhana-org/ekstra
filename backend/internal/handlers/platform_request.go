@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -14,12 +13,9 @@ import (
 
 const maxPlatformRequestBytes = 64 * 1024
 
-// Keep strict decoding separate from Gin's permissive auth decoder: platform
-// mutations must reject unknown fields, oversized bodies and extra JSON values.
+// Platform mutations reject unknown fields, oversized bodies and extra JSON values.
 func decodePlatformRequest(c *gin.Context, target any) bool {
-	mediaType, _, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		writeError(c, http.StatusUnsupportedMediaType, "application/json required")
+	if !requireJSONContentType(c) {
 		return false
 	}
 	data, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxPlatformRequestBytes))

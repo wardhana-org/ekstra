@@ -34,6 +34,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	platformHandler := NewPlatformHandler(platformService)
 
 	router := gin.New()
+	router.Use(middleware.ProtectAgainstCSRF())
 	if err := router.SetTrustedProxies(nil); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +59,10 @@ func (fixture *apiFixture) request(method, path string, body []byte, cookies ...
 	for _, cookie := range cookies {
 		request.AddCookie(cookie)
 	}
+	return fixture.serve(request)
+}
+
+func (fixture *apiFixture) serve(request *http.Request) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	fixture.router.ServeHTTP(response, request)
 	return response
