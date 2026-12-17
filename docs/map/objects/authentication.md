@@ -5,16 +5,19 @@ description: Database-backed users, sessions and opaque tokens with browser cook
 cluster: core
 universe: live
 status: verified
-verified_on: 2026-12-16
-verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
+verified_on: 2026-12-17
+verified_commit: 7a75f7eba49ebbe8d2543b69ec011dfed257afea
 entity: backend/internal/services/auth_service.go
-sources: ["backend/internal/services/auth_service.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_register_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/services/auth_constants.go", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/json_request.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go", "backend/internal/middleware/auth.go", "frontend/features/auth/session.ts", "frontend/features/auth/api.ts", "frontend/features/auth/actions.ts", "frontend/features/auth/return-path.ts", "frontend/features/auth/types.ts"]
+sources: ["backend/internal/services/auth_service.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_register_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/services/auth_constants.go", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/auth_registration_integration_test.go", "backend/internal/repository/user_repository.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go", "backend/internal/middleware/auth.go", "frontend/features/auth/session.ts", "frontend/features/auth/api.ts", "frontend/features/auth/actions.ts", "frontend/features/auth/return-path.ts", "frontend/features/auth/types.ts"]
 ---
 
 # Authentication
 
 `AuthService` manages database-backed authentication; the frontend `Session`
 union represents the browser's interpreted state, not a database session row.
+
+Claims were rechecked on 2026-12-17 against the atomic-registration source commit
+recorded above.
 
 ## Why this shape
 
@@ -24,12 +27,21 @@ session so the browser does not discard credentials on a transient error.
 
 ## Shape
 
-- [Login](../../../backend/internal/services/auth_login_service.go#L12) and
-  [registration](../../../backend/internal/services/auth_register_service.go#L12)
-  create sessions through [session creation](../../../backend/internal/services/auth_session_service.go#L12).
-  Raw tokens are returned to the cookie handler; token hashes are persisted.
+- [Registration](../../../backend/internal/services/auth_register_service.go#L12)
+  prepares the password hash and session before calling the
+  [atomic account-and-session operation](../../../backend/internal/repository/user_repository.go#L117).
+  Its one transaction inserts the user, password provider, session and both
+  tokens; an insert failure rolls them all back, allowing identical credentials
+  to be retried.
+- [Login](../../../backend/internal/services/auth_login_service.go#L12) continues
+  through [session creation](../../../backend/internal/services/auth_session_service.go#L13).
+  Both workflows share [session preparation](../../../backend/internal/services/auth_session_service.go#L31)
+  and the [transaction-scoped insert helper](../../../backend/internal/repository/auth_session_repository.go#L52).
+  Login's [repository wrapper](../../../backend/internal/repository/auth_session_repository.go#L34)
+  owns a transaction for an existing user's session. Raw tokens reach the cookie
+  handler only after commit; persistence receives token hashes.
 - [Access authentication](../../../backend/internal/services/auth_token_service.go#L14)
-  uses [database token/session checks](../../../backend/internal/repository/auth_session_repository.go#L143).
+  uses [database token/session checks](../../../backend/internal/repository/auth_session_repository.go#L151).
   [Refresh rotation](../../../backend/internal/repository/auth_token_lifecycle_repository.go#L28)
   owns transactional replacement and concurrent/reused-token handling.
 - [Lifetime constants](../../../backend/internal/services/auth_constants.go#L5)
@@ -72,6 +84,8 @@ session so the browser does not discard credentials on a transient error.
 
 - Source: [AuthService](../../../backend/internal/services/auth_service.go#L5).
 - Checks: [API integration tests](../../../backend/internal/handlers/auth_integration_test.go#L33),
+  [registration rollback and retry](../../../backend/internal/handlers/auth_registration_integration_test.go#L14),
+  [concurrent registration conflicts](../../../backend/internal/handlers/auth_registration_integration_test.go#L65),
   [auth media-type coverage](../../../backend/internal/handlers/csrf_integration_test.go#L65),
   [browser auth tests](../../../frontend/tests/auth/auth.spec.ts#L14),
   [test commands](../../../TESTING.md).

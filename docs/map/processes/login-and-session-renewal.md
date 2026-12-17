@@ -4,9 +4,9 @@ title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
 status: verified
-verified_on: 2026-12-16
-verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
-sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "backend/internal/handlers/web_auth_handler.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
+verified_on: 2026-12-17
+verified_commit: 7a75f7eba49ebbe8d2543b69ec011dfed257afea
+sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "backend/internal/handlers/web_auth_handler.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -15,6 +15,9 @@ produces: ["../objects/authentication.md"]
 
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
+
+Claims were rechecked on 2026-12-17 against the shared session-creation source
+commit recorded above.
 
 ## Input → Movement → Output
 
@@ -35,7 +38,11 @@ rotation and service failures need distinct handling to preserve valid cookies.
    runs after the [shared request-source check](../objects/backend-connection.md).
    It checks the [JSON contract](../objects/authentication.md), calls
    [password login](../../../backend/internal/services/auth_login_service.go#L12),
-   and returns auth cookies. Next.js [applies those cookies](../../../frontend/features/auth/api.ts#L15).
+   and returns auth cookies. Login [prepares its session](../../../backend/internal/services/auth_session_service.go#L13)
+   and calls the [existing-user transaction wrapper](../../../backend/internal/repository/auth_session_repository.go#L34).
+   It shares session insertion with [atomic registration](../objects/authentication.md)
+   while leaving the existing account intact if login's session creation fails.
+   Next.js [applies those cookies](../../../frontend/features/auth/api.ts#L15).
 3. [Session reading](../../../frontend/features/auth/session.ts#L18) interprets
    `/auth/me`. A refresh cookie plus missing/invalid access routes through the
    [session page](../../../frontend/app/session/page.tsx#L12).
