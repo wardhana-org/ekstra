@@ -38,6 +38,18 @@ func (r *AuthRepository) CreateSessionWithTokens(ctx context.Context, input Crea
 	}
 	defer tx.Rollback(ctx)
 
+	session, tokens, err := insertSessionWithTokens(ctx, tx, input)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+	return session, tokens, nil
+}
+
+// insertSessionWithTokens leaves transaction ownership to the calling workflow.
+func insertSessionWithTokens(ctx context.Context, tx pgx.Tx, input CreateSessionWithTokensInput) (*models.AuthSession, []models.AuthToken, error) {
 	absoluteExpiresAt := input.Session.AbsoluteExpiresAt
 	if absoluteExpiresAt.IsZero() {
 		absoluteExpiresAt = input.Session.ExpiresAt
@@ -59,7 +71,7 @@ func (r *AuthRepository) CreateSessionWithTokens(ctx context.Context, input Crea
 
 	var session models.AuthSession
 
-	err = tx.QueryRow(
+	err := tx.QueryRow(
 		ctx,
 		sessionQuery,
 		input.Session.UserID,
@@ -131,10 +143,6 @@ func (r *AuthRepository) CreateSessionWithTokens(ctx context.Context, input Crea
 		}
 
 		tokens = append(tokens, token)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, nil, err
 	}
 
 	return &session, tokens, nil

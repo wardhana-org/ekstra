@@ -46,10 +46,23 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (*AuthS
 		return nil, err
 	}
 
-	user, err := s.users.CreatePasswordUser(ctx, repository.CreatePasswordUserInput{
-		Email:        input.Email,
-		Username:     input.Username,
-		PasswordHash: hashPassword,
+	prepared, err := prepareUserSession(userSessionInput{
+		ClientType: input.ClientType,
+		DeviceName: input.DeviceName,
+		UserAgent:  input.UserAgent,
+		IPAddress:  input.IPAddress,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	user, err := s.users.CreatePasswordUserWithSession(ctx, repository.CreatePasswordUserWithSessionInput{
+		User: repository.CreatePasswordUserInput{
+			Email:        input.Email,
+			Username:     input.Username,
+			PasswordHash: hashPassword,
+		},
+		Session: prepared.persistence,
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrDuplicateEmail) {
@@ -63,11 +76,5 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (*AuthS
 		return nil, err
 	}
 
-	return s.createUserSession(ctx, userSessionInput{
-		User:       user,
-		ClientType: input.ClientType,
-		DeviceName: input.DeviceName,
-		UserAgent:  input.UserAgent,
-		IPAddress:  input.IPAddress,
-	})
+	return prepared.result(user), nil
 }

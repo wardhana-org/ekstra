@@ -63,7 +63,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 | Layer | Behaviors |
 |---|---|
 | Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest |
-| API and PostgreSQL | Registration validation and duplicates, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
+| API and PostgreSQL | Registration validation and duplicates, atomic registration rollback and retry, concurrent registration conflicts, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
 | Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
 | Creator platform units | Name length and Unicode boundaries, lowercase slug normalization and URL-safe syntax, description normalization |
@@ -75,6 +75,13 @@ constraint and migration rollback tests live alongside migrations and use the
 database utility directly, without starting an auth or HTTP fixture. Focused
 service tests verify repository-error translation; API regressions preserve
 omitted/null/empty PATCH semantics and the existing response fields.
+
+Registration regressions install test-only failure triggers in each fixture's
+isolated database. Failures at password-provider, session, access-token and
+refresh-token insertion must leave no account or session records and issue no
+cookies. Removing the trigger must allow the exact same credentials to register
+and authenticate. Concurrent email/username conflicts must leave one complete
+account, provider, session and token pair.
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping

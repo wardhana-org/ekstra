@@ -88,6 +88,11 @@ type CreatePasswordUserInput struct {
 	PasswordHash string
 }
 
+type CreatePasswordUserWithSessionInput struct {
+	User    CreatePasswordUserInput
+	Session CreateSessionWithTokensInput
+}
+
 func (r *UserRepository) CheckCredentialAvailability(ctx context.Context, email string, username string) (*CredentialAvailability, error) {
 	var emailExists bool
 	var usernameExists bool
@@ -108,7 +113,8 @@ func (r *UserRepository) CheckCredentialAvailability(ctx context.Context, email 
 	}, nil
 }
 
-func (r *UserRepository) CreatePasswordUser(ctx context.Context, input CreatePasswordUserInput) (*models.User, error) {
+// CreatePasswordUserWithSession commits the account and its first session together.
+func (r *UserRepository) CreatePasswordUserWithSession(ctx context.Context, input CreatePasswordUserWithSessionInput) (*models.User, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -123,7 +129,7 @@ func (r *UserRepository) CreatePasswordUser(ctx context.Context, input CreatePas
 
 	var user models.User
 
-	err = tx.QueryRow(ctx, userQuery, input.Email, input.Username).Scan(
+	err = tx.QueryRow(ctx, userQuery, input.User.Email, input.User.Username).Scan(
 		&user.ID,
 		&user.Email,
 		&user.Username,
@@ -140,7 +146,12 @@ func (r *UserRepository) CreatePasswordUser(ctx context.Context, input CreatePas
 		VALUES ($1, 'password', $2)
 	`
 
-	if _, err = tx.Exec(ctx, authProviderQuery, user.ID, input.PasswordHash); err != nil {
+	if _, err = tx.Exec(ctx, authProviderQuery, user.ID, input.User.PasswordHash); err != nil {
+		return nil, err
+	}
+
+	input.Session.Session.UserID = user.ID
+	if _, _, err := insertSessionWithTokens(ctx, tx, input.Session); err != nil {
 		return nil, err
 	}
 

@@ -6,10 +6,29 @@ import (
 	"time"
 
 	"github.com/wardhana-org/ekstra/backend/internal/auth"
+	"github.com/wardhana-org/ekstra/backend/internal/models"
 	"github.com/wardhana-org/ekstra/backend/internal/repository"
 )
 
 func (s *AuthService) createUserSession(ctx context.Context, input userSessionInput) (*AuthSessionResult, error) {
+	prepared, err := prepareUserSession(input)
+	if err != nil {
+		return nil, err
+	}
+	prepared.persistence.Session.UserID = input.User.ID
+	if _, _, err := s.sessions.CreateSessionWithTokens(ctx, prepared.persistence); err != nil {
+		return nil, err
+	}
+	return prepared.result(input.User), nil
+}
+
+type preparedUserSession struct {
+	persistence repository.CreateSessionWithTokensInput
+	authResult  AuthSessionResult
+}
+
+// prepareUserSession generates secrets before either workflow opens a transaction.
+func prepareUserSession(input userSessionInput) (*preparedUserSession, error) {
 	accessToken, err := auth.GenerateRawToken()
 	if err != nil {
 		return nil, err
@@ -29,9 +48,8 @@ func (s *AuthService) createUserSession(ctx context.Context, input userSessionIn
 		clientType = defaultClientType
 	}
 
-	_, _, err = s.sessions.CreateSessionWithTokens(ctx, repository.CreateSessionWithTokensInput{
+	persistence := repository.CreateSessionWithTokensInput{
 		Session: repository.CreateSessionInput{
-			UserID:            input.User.ID,
 			ClientType:        clientType,
 			DeviceName:        input.DeviceName,
 			UserAgent:         input.UserAgent,
@@ -52,18 +70,23 @@ func (s *AuthService) createUserSession(ctx context.Context, input userSessionIn
 				Generation: intPointer(1),
 			},
 		},
-	})
-	if err != nil {
-		return nil, err
 	}
 
-	return &AuthSessionResult{
-		User:                  input.User,
-		AccessToken:           accessToken,
-		RefreshToken:          refreshToken,
-		AccessTokenExpiresAt:  accessTokenExpiresAt,
-		RefreshTokenExpiresAt: refreshTokenExpiresAt,
+	return &preparedUserSession{
+		persistence: persistence,
+		authResult: AuthSessionResult{
+			AccessToken:           accessToken,
+			RefreshToken:          refreshToken,
+			AccessTokenExpiresAt:  accessTokenExpiresAt,
+			RefreshTokenExpiresAt: refreshTokenExpiresAt,
+		},
 	}, nil
+}
+
+func (prepared *preparedUserSession) result(user *models.User) *AuthSessionResult {
+	result := prepared.authResult
+	result.User = user
+	return &result
 }
 
 func intPointer(value int) *int {
