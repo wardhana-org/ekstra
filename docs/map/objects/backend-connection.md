@@ -73,7 +73,7 @@ these two address spaces breaks requests.
 ## See
 
 - Source: [requestBackend](../../../frontend/lib/backend.ts#L10).
-- Checks: [browser service-failure coverage](../../../frontend/tests/auth/auth.spec.ts#L119),
+- Checks: [browser service-failure coverage](../../../frontend/tests/auth/auth.spec.ts#L121),
   [platform outage coverage](../../../frontend/tests/platforms/platforms.spec.ts#L99),
   [browser request-source coverage](../../../frontend/tests/auth/csrf.spec.ts#L3),
   [test commands](../../../TESTING.md).

@@ -5,8 +5,8 @@ description: Credential login, cookie application, expired-session recovery and 
 universe: live
 status: verified
 verified_on: 2026-12-17
-verified_commit: 7a75f7eba49ebbe8d2543b69ec011dfed257afea
-sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "backend/internal/handlers/web_auth_handler.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
+verified_commit: 214c2ef5361c5fb243ba32f48aa9b4b8740811ef
+sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "frontend/tests/auth/auth.spec.ts", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -16,8 +16,8 @@ produces: ["../objects/authentication.md"]
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
 
-Claims were rechecked on 2026-12-17 against the shared session-creation source
-commit recorded above.
+Claims were rechecked on 2026-12-17 against the refresh-grace source commit
+recorded above.
 
 ## Input → Movement → Output
 
@@ -51,6 +51,9 @@ rotation and service failures need distinct handling to preserve valid cookies.
    After the same request-source check, Go calls the
    [token service](../../../backend/internal/services/auth_token_service.go#L50),
    which runs [transactional rotation](../../../backend/internal/repository/auth_token_lifecycle_repository.go#L28).
+   A delayed ancestor-token retry can still receive `409` after its replacement
+   rotates normally again, provided the ancestor's original five-second grace
+   remains valid. Neither retries nor successor rotations renew that deadline.
 5. On 409 the action offers recovery without applying replacement/clear cookies;
    on 401 it applies the backend's clearing cookies; on service failure it keeps
    cookies. Success applies new cookies and redirects through the
@@ -75,6 +78,8 @@ rotation and service failures need distinct handling to preserve valid cookies.
 - Objects: [authentication](../objects/authentication.md), [transport](../objects/backend-connection.md).
 - Source: [auth actions](../../../frontend/features/auth/actions.ts#L13).
 - Checks: [concurrent refresh/reuse](../../../backend/internal/handlers/auth_integration_test.go#L172),
+  [retry concurrent with successor rotation](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L116),
+  [invalid-session and replacement states](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L83),
   [cross-origin rejection](../../../backend/internal/handlers/csrf_integration_test.go#L12),
   [browser renewal](../../../frontend/tests/auth/auth.spec.ts#L74),
   [browser conflict](../../../frontend/tests/auth/auth.spec.ts#L97), [test commands](../../../TESTING.md).
