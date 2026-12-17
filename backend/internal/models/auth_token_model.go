@@ -12,7 +12,7 @@ type AuthToken struct {
 	ExpiresAt           time.Time  `json:"expires_at" db:"expires_at"`
 	UsedAt              *time.Time `json:"used_at" db:"used_at"`                               // Set when a refresh token is consumed to issue the next refresh token.
 	ReplacedByTokenID   *int64     `json:"replaced_by_token_id" db:"replaced_by_token_id"`     // Points from the old refresh token to the new refresh token that replaced it.
-	ReuseGraceExpiresAt *time.Time `json:"reuse_grace_expires_at" db:"reuse_grace_expires_at"` // Short retry window for the immediately previous refresh token.
+	ReuseGraceExpiresAt *time.Time `json:"reuse_grace_expires_at" db:"reuse_grace_expires_at"` // This rotated token's retry deadline; later rotations never extend it.
 	RevokedAt           *time.Time `json:"revoked_at" db:"revoked_at"`                         // Set when the token is invalidated before its normal expiration time.
 	RevokedReason       *string    `json:"revoked_reason" db:"revoked_reason"`                 // Short reason, such as "rotated", "logout", or "refresh_token_reuse".
 }

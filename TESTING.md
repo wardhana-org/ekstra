@@ -62,7 +62,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 
 | Layer | Behaviors |
 |---|---|
-| Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest |
+| Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest, fixed-time refresh-grace boundaries and replacement states |
 | API and PostgreSQL | Registration validation and duplicates, atomic registration rollback and retry, concurrent registration conflicts, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
 | Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
@@ -94,6 +94,15 @@ Tests use fresh browser contexts and unique users. Assertions wait for visible
 outcomes; they do not use arbitrary sleeps. The reuse test changes the persisted
 grace deadline to exercise expiry without waiting five seconds. Failures are not
 automatically retried or treated as passes.
+
+Refresh-grace regressions rotate through multiple generations and retry ancestor
+tokens within their original windows. They verify `409` without new tokens,
+cookie changes, deadline extensions or session revocation, including a retry
+concurrent with its successor's rotation. Expiring only an ancestor's deadline
+must still trigger reuse detection even when a newer deadline is in the future.
+Logout, session expiry, non-rotation revocations and invalid replacement links
+remain rejected. The browser conflict test rotates twice in a separate client
+before recovering the original browser with the latest credentials.
 
 ## Faster checks and reports
 

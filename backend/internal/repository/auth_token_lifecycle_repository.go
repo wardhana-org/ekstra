@@ -206,10 +206,14 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 			s.absolute_expires_at,
 			s.revoked_at,
 			replacement.expires_at,
-			replacement.revoked_at
+			replacement.revoked_at,
+			replacement.revoked_reason,
+			replacement.replaced_by_token_id
 		FROM auth_tokens AS t
 		JOIN auth_sessions AS s ON s.id = t.session_id
 		LEFT JOIN auth_tokens AS replacement ON replacement.id = t.replaced_by_token_id
+			AND replacement.session_id = t.session_id
+			AND replacement.token_type = 'refresh'
 		WHERE t.token_hash = $1
 			AND t.token_type = 'refresh'
 		FOR UPDATE OF t, s
@@ -218,29 +222,27 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 	var tokenID int64
 	var sessionID int64
 	var tokenRevokedAt *time.Time
-	var tokenRevokedReason *string
-	var replacedByTokenID *int64
-	var reuseGraceExpiresAt *time.Time
+	var race refreshTokenRaceState
 	var userID int64
 	var sessionExpiresAt time.Time
 	var sessionAbsoluteExpiresAt time.Time
 	var sessionRevokedAt *time.Time
-	var replacementExpiresAt *time.Time
-	var replacementRevokedAt *time.Time
 
 	err := tx.QueryRow(ctx, query, input.TokenHash).Scan(
 		&tokenID,
 		&sessionID,
 		&tokenRevokedAt,
-		&tokenRevokedReason,
-		&replacedByTokenID,
-		&reuseGraceExpiresAt,
+		&race.RevokedReason,
+		&race.ReplacementID,
+		&race.GraceExpiresAt,
 		&userID,
 		&sessionExpiresAt,
 		&sessionAbsoluteExpiresAt,
 		&sessionRevokedAt,
-		&replacementExpiresAt,
-		&replacementRevokedAt,
+		&race.ReplacementExpiresAt,
+		&race.ReplacementRevokedAt,
+		&race.ReplacementRevokedReason,
+		&race.ReplacementSuccessorID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -257,14 +259,7 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 		return invalidRefreshTokenUnknown, nil
 	}
 
-	if isRefreshTokenRace(
-		input.Now,
-		tokenRevokedReason,
-		replacedByTokenID,
-		reuseGraceExpiresAt,
-		replacementExpiresAt,
-		replacementRevokedAt,
-	) {
+	if isRefreshTokenRace(input.Now, race) {
 		if err := insertAuthSecurityEvent(ctx, tx, authSecurityEventInput{
 			UserID:    &userID,
 			SessionID: &sessionID,
@@ -305,27 +300,37 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 	return invalidRefreshTokenReuse, nil
 }
 
-func isRefreshTokenRace(
-	now time.Time,
-	tokenRevokedReason *string,
-	replacedByTokenID *int64,
-	reuseGraceExpiresAt *time.Time,
-	replacementExpiresAt *time.Time,
-	replacementRevokedAt *time.Time,
-) bool {
-	if tokenRevokedReason == nil || *tokenRevokedReason != authTokenRevokedReasonRotated {
+type refreshTokenRaceState struct {
+	RevokedReason            *string
+	ReplacementID            *int64
+	GraceExpiresAt           *time.Time
+	ReplacementExpiresAt     *time.Time
+	ReplacementRevokedAt     *time.Time
+	ReplacementRevokedReason *string
+	ReplacementSuccessorID   *int64
+}
+
+func isRefreshTokenRace(now time.Time, state refreshTokenRaceState) bool {
+	if state.RevokedReason == nil || *state.RevokedReason != authTokenRevokedReasonRotated {
 		return false
 	}
 
-	if replacedByTokenID == nil || reuseGraceExpiresAt == nil || !reuseGraceExpiresAt.After(now) {
+	if state.ReplacementID == nil || state.GraceExpiresAt == nil || !state.GraceExpiresAt.After(now) {
 		return false
 	}
 
-	if replacementExpiresAt == nil || !replacementExpiresAt.After(now) {
+	if state.ReplacementExpiresAt == nil || !state.ReplacementExpiresAt.After(now) {
 		return false
 	}
 
-	return replacementRevokedAt == nil
+	if state.ReplacementRevokedAt == nil {
+		return true
+	}
+
+	// Further normal rotations preserve this token's original, bounded grace window.
+	return state.ReplacementRevokedReason != nil &&
+		*state.ReplacementRevokedReason == authTokenRevokedReasonRotated &&
+		state.ReplacementSuccessorID != nil
 }
 
 func minTime(a time.Time, b time.Time) time.Time {

@@ -98,11 +98,13 @@ test("concurrent refresh conflict preserves cookies and offers a retry", async (
   await register(page, user);
   const oldRefresh = (await context.cookies()).find((cookie) => cookie.name === "refresh_token")!;
   await context.clearCookies({ name: "access_token" });
-  // Suppress automatic submission, so a second client can win the rotation first.
+  // Suppress automatic submission, so a second client can rotate twice first.
   await page.goto("/session?error=service");
   const api = await playwright.request.newContext({ baseURL: process.env.AUTH_TEST_API_URL });
   try {
     expect((await api.post("/auth/refresh", { headers: { Cookie: `refresh_token=${oldRefresh.value}` } })).status()).toBe(204);
+    // The API context's cookie jar now holds R2; exchange it for R3 while the browser still has R1.
+    expect((await api.post("/auth/refresh")).status()).toBe(204);
     await page.getByRole("button", { name: "Continue session", exact: true }).click();
     await expect(page).toHaveURL(/\/session\?error=conflict/);
     await expect(page.locator("main").getByRole("alert")).toContainText("Another request renewed this session");
