@@ -7,7 +7,7 @@ export const test = base.extend<{ user: TestUser }>({
   // No parent fixture is needed; Playwright requires a destructured first argument.
   user: async ({}, provide) => {
     const id = randomUUID();
-    await provide({ email: `auth-${id}@example.com`, username: `auth-${id}`, password: "test-password-12345" });
+    await provide({ email: `auth-${id}@example.com`, username: `auth-${id.replaceAll("-", "").slice(0, 16)}`, password: "test-password-12345" });
   },
 });
 export { expect };

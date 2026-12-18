@@ -3,10 +3,10 @@ type: process
 title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-17
 verified_commit: 214c2ef5361c5fb243ba32f48aa9b4b8740811ef
-sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "frontend/tests/auth/auth.spec.ts", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
+sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "frontend/tests/auth/auth.spec.ts", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/handlers/auth_username_integration_test.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -16,8 +16,9 @@ produces: ["../objects/authentication.md"]
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
 
-Claims were rechecked on 2026-12-17 against the refresh-grace source commit
-recorded above.
+Login and renewal claims were rechecked against the working source after the
+registration username-limit change. Source-commit verification is pending until
+these changes are committed; the revision above records the previous verification.
 
 ## Input → Movement → Output
 
@@ -32,7 +33,7 @@ rotation and service failures need distinct handling to preserve valid cookies.
 
 ## Steps
 
-1. [Login action](../../../frontend/features/auth/actions.ts#L13) validates basic
+1. [Login action](../../../frontend/features/auth/actions.ts#L14) validates basic
    input and calls the [auth adapter](../../../frontend/features/auth/api.ts#L9).
 2. [Go login handler](../../../backend/internal/handlers/web_auth_handler.go#L77)
    runs after the [shared request-source check](../objects/backend-connection.md).
@@ -43,10 +44,12 @@ rotation and service failures need distinct handling to preserve valid cookies.
    It shares session insertion with [atomic registration](../objects/authentication.md)
    while leaving the existing account intact if login's session creation fails.
    Next.js [applies those cookies](../../../frontend/features/auth/api.ts#L15).
+   The new-registration username limit does not restrict login or access for
+   existing accounts with longer usernames.
 3. [Session reading](../../../frontend/features/auth/session.ts#L18) interprets
    `/auth/me`. A refresh cookie plus missing/invalid access routes through the
    [session page](../../../frontend/app/session/page.tsx#L12).
-4. [Refresh action](../../../frontend/features/auth/actions.ts#L53) invokes
+4. [Refresh action](../../../frontend/features/auth/actions.ts#L54) invokes
    [Go refresh](../../../backend/internal/handlers/web_auth_handler.go#L201).
    After the same request-source check, Go calls the
    [token service](../../../backend/internal/services/auth_token_service.go#L50),
@@ -76,10 +79,11 @@ rotation and service failures need distinct handling to preserve valid cookies.
 ## See
 
 - Objects: [authentication](../objects/authentication.md), [transport](../objects/backend-connection.md).
-- Source: [auth actions](../../../frontend/features/auth/actions.ts#L13).
+- Source: [auth actions](../../../frontend/features/auth/actions.ts#L14).
 - Checks: [concurrent refresh/reuse](../../../backend/internal/handlers/auth_integration_test.go#L172),
   [retry concurrent with successor rotation](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L116),
   [invalid-session and replacement states](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L83),
   [cross-origin rejection](../../../backend/internal/handlers/csrf_integration_test.go#L12),
+  [existing long-username access](../../../backend/internal/handlers/auth_username_integration_test.go#L60),
   [browser renewal](../../../frontend/tests/auth/auth.spec.ts#L74),
   [browser conflict](../../../frontend/tests/auth/auth.spec.ts#L97), [test commands](../../../TESTING.md).

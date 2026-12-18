@@ -4,11 +4,11 @@ title: Authentication
 description: Database-backed users, sessions and opaque tokens with browser cookie handling.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-17
 verified_commit: 214c2ef5361c5fb243ba32f48aa9b4b8740811ef
 entity: backend/internal/services/auth_service.go
-sources: ["backend/internal/services/auth_service.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_register_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/services/auth_constants.go", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/auth_registration_integration_test.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/models/auth_token_model.go", "backend/internal/repository/user_repository.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go", "backend/internal/repository/auth_token_lifecycle_repository_test.go", "backend/internal/middleware/auth.go", "frontend/features/auth/session.ts", "frontend/features/auth/api.ts", "frontend/features/auth/actions.ts", "frontend/features/auth/return-path.ts", "frontend/features/auth/types.ts", "frontend/tests/auth/auth.spec.ts"]
+sources: ["backend/internal/services/auth_service.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_register_service.go", "backend/internal/services/auth_register_service_test.go", "backend/internal/services/errors.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/services/auth_constants.go", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/auth_registration_integration_test.go", "backend/internal/handlers/auth_username_integration_test.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/models/auth_token_model.go", "backend/internal/repository/user_repository.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go", "backend/internal/repository/auth_token_lifecycle_repository_test.go", "backend/internal/middleware/auth.go", "frontend/features/auth/session.ts", "frontend/features/auth/api.ts", "frontend/features/auth/actions.ts", "frontend/features/auth/constants.ts", "frontend/features/auth/components/auth-form.tsx", "frontend/features/auth/return-path.ts", "frontend/features/auth/types.ts", "frontend/tests/auth/auth.spec.ts", "frontend/tests/auth/fixtures.ts", "frontend/tests/auth/username.spec.ts"]
 ---
 
 # Authentication
@@ -16,8 +16,9 @@ sources: ["backend/internal/services/auth_service.go", "backend/internal/service
 `AuthService` manages database-backed authentication; the frontend `Session`
 union represents the browser's interpreted state, not a database session row.
 
-Claims were rechecked on 2026-12-17 against the refresh-grace source commit
-recorded above.
+Username-limit claims were checked against the working source. Source-commit
+verification is pending until these changes are committed; the revision above
+records the previous verification.
 
 ## Why this shape
 
@@ -27,12 +28,20 @@ session so the browser does not discard credentials on a transient error.
 
 ## Shape
 
-- [Registration](../../../backend/internal/services/auth_register_service.go#L12)
+- [Registration](../../../backend/internal/services/auth_register_service.go#L13)
   prepares the password hash and session before calling the
   [atomic account-and-session operation](../../../backend/internal/repository/user_repository.go#L117).
   Its one transaction inserts the user, password provider, session and both
   tokens; an insert failure rolls them all back, allowing identical credentials
   to be retried.
+- New registrations trim usernames and reject more than 32 Unicode code points
+  before repository access, password hashing or session preparation. The
+  [handler](../../../backend/internal/handlers/web_auth_handler.go#L301) returns
+  `400` with `username must be 32 characters or fewer`. Existing longer usernames
+  retain login and session access; PostgreSQL's 100-character column is unchanged.
+  The [frontend action](../../../frontend/features/auth/actions.ts#L27) uses the
+  same code-point limit, while the [form](../../../frontend/features/auth/components/auth-form.tsx#L14)
+  displays it without a native UTF-16 `maxLength` restriction.
 - [Login](../../../backend/internal/services/auth_login_service.go#L12) continues
   through [session creation](../../../backend/internal/services/auth_session_service.go#L13).
   Both workflows share [session preparation](../../../backend/internal/services/auth_session_service.go#L31)
@@ -97,6 +106,10 @@ session so the browser does not discard credentials on a transient error.
   [grace boundary units](../../../backend/internal/repository/auth_token_lifecycle_repository_test.go#L8),
   [registration rollback and retry](../../../backend/internal/handlers/auth_registration_integration_test.go#L14),
   [concurrent registration conflicts](../../../backend/internal/handlers/auth_registration_integration_test.go#L65),
+  [early username rejection](../../../backend/internal/services/auth_register_service_test.go#L9),
+  [username boundaries and trimming](../../../backend/internal/handlers/auth_username_integration_test.go#L12),
+  [existing long-username access](../../../backend/internal/handlers/auth_username_integration_test.go#L60),
+  [browser username boundaries](../../../frontend/tests/auth/username.spec.ts#L3),
   [auth media-type coverage](../../../backend/internal/handlers/csrf_integration_test.go#L65),
   [browser auth tests](../../../frontend/tests/auth/auth.spec.ts#L14),
   [test commands](../../../TESTING.md).

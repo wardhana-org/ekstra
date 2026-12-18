@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wardhana-org/ekstra/backend/internal/auth"
 	"github.com/wardhana-org/ekstra/backend/internal/repository"
@@ -18,6 +19,9 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (*AuthS
 
 	if input.Username == "" {
 		return nil, ErrUsernameRequired
+	}
+	if utf8.RuneCountInString(input.Username) > maxUsernameLength {
+		return nil, ErrUsernameTooLong
 	}
 
 	if input.Password == "" {

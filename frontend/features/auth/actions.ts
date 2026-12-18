@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { applyAuthCookies, getResponseError, requestAuth } from "./api";
+import { MAX_USERNAME_LENGTH } from "./constants";
 import { getSession } from "./session";
 import { getReturnPath, withReturnPath } from "./return-path";
 
@@ -29,7 +30,7 @@ export async function register(data: FormData): Promise<never> {
   const username = field(data, "username").trim();
   const password = field(data, "password");
   if (!email || !username || !password) redirect(withReturnPath("/register?error=registration", next));
-  if (email.length > 255 || username.length > 100) redirect(withReturnPath("/register?error=invalid", next));
+  if (email.length > 255 || Array.from(username).length > MAX_USERNAME_LENGTH) redirect(withReturnPath("/register?error=invalid", next));
   if (Array.from(password).length < 12 || new TextEncoder().encode(password).length > 1024) redirect(withReturnPath("/register?error=password", next));
   if (password !== field(data, "confirmPassword")) redirect(withReturnPath("/register?error=confirmation", next));
   const response = await requestAuth("register", { email, username, password });

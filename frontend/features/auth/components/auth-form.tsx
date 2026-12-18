@@ -1,4 +1,5 @@
 import { login, register } from "../actions";
+import { MAX_USERNAME_LENGTH } from "../constants";
 
 interface AuthFormProps { mode: "login" | "register"; next?: string; }
 
@@ -12,7 +13,8 @@ export function AuthForm({ mode, next = "/account" }: AuthFormProps) {
     </p>
     {creating && <p>
       <label htmlFor="username">Username</label>
-      <input id="username" name="username" autoComplete="username" maxLength={100} required />
+      <input id="username" name="username" autoComplete="username" aria-describedby="username-help" required />
+      <small id="username-help">Maximum {MAX_USERNAME_LENGTH} characters.</small>
     </p>}
     <p>
       <label htmlFor="password">Password</label>

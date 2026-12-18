@@ -300,6 +300,7 @@ func (h *WebAuthHandler) Register(c *gin.Context) {
 
 		if errors.Is(err, services.ErrEmailRequired) ||
 			errors.Is(err, services.ErrUsernameRequired) ||
+			errors.Is(err, services.ErrUsernameTooLong) ||
 			errors.Is(err, services.ErrPasswordRequired) ||
 			errors.Is(err, services.ErrPasswordTooShort) ||
 			errors.Is(err, services.ErrPasswordTooLong) {

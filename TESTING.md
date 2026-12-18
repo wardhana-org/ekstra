@@ -62,7 +62,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 
 | Layer | Behaviors |
 |---|---|
-| Password/token units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest, fixed-time refresh-grace boundaries and replacement states |
+| Auth units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest, fixed-time refresh-grace boundaries and replacement states, invalid usernames rejected before repository access |
 | API and PostgreSQL | Registration validation and duplicates, atomic registration rollback and retry, concurrent registration conflicts, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
 | Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
@@ -82,6 +82,15 @@ refresh-token insertion must leave no account or session records and issue no
 cookies. Removing the trigger must allow the exact same credentials to register
 and authenticate. Concurrent email/username conflicts must leave one complete
 account, provider, session and token pair.
+
+Username regressions accept 32 Unicode code points and reject 33, including
+supplementary characters, and preserve the original 101-character rejection case.
+API tests verify trimming before counting, no cookies or registration records on
+rejection, complete accounts and `/auth/me` access at the boundary, and continued
+login/session access for existing longer usernames. Browser tests check the same
+32/33 boundary with JavaScript enabled and disabled. The form displays the limit;
+the frontend action and Go service enforce it without counting UTF-16 units as
+characters. Generated browser usernames stay short enough for prefixed variants.
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping

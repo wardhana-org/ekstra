@@ -15,4 +15,5 @@ const (
 
 	minPasswordLength = 12
 	maxPasswordBytes  = 1024
+	maxUsernameLength = 32
 )

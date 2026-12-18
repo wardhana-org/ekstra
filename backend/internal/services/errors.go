@@ -11,6 +11,7 @@ var (
 	ErrUnauthenticated          = errors.New("unauthenticated")
 	ErrRefreshTokenRace         = errors.New("refresh token race")
 	ErrUsernameRequired         = errors.New("username is required")
+	ErrUsernameTooLong          = errors.New("username must be 32 characters or fewer")
 	ErrRegisterExistingEmail    = errors.New("email already registered")
 	ErrRegisterExistingUsername = errors.New("username already used")
 	ErrInvalidPlatform          = errors.New("invalid platform details")
