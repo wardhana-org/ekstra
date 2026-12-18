@@ -62,7 +62,7 @@ func TestAuthExistingLongUsernameCanStillLogIn(t *testing.T) {
 	access, _ := f.register(t)
 	// Simulate an account created before the registration limit was reduced.
 	f.exec(t, "UPDATE users SET username=$1", strings.Repeat("a", 40))
-	login := f.request(http.MethodPost, "/auth/login", credentials("user@example.com", "", testPassword))
+	login := f.request(http.MethodPost, "/auth/login", loginCredentials("user@example.com", testPassword))
 	requireStatus(t, login, http.StatusOK)
 	requireStatus(t, f.request(http.MethodGet, "/auth/me", nil, access), http.StatusOK)
 	requireStatus(t, f.request(http.MethodGet, "/auth/me", nil, responseCookie(t, login, "access_token")), http.StatusOK)

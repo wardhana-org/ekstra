@@ -88,6 +88,22 @@ It should not:
 
 Feature-specific database queries should eventually live in a repository package, not in `internal/database`.
 
+## JSON request bodies
+
+Login, registration, platform creation, and platform updates share a strict JSON
+decoder. They require `Content-Type: application/json` (valid parameters such as
+`charset=utf-8` are accepted) and at most 64 KiB (65,536 bytes), including any
+whitespace. A request must contain one JSON object with supported fields; only
+JSON whitespace may follow it. Required-field and email validation still apply.
+
+Unsupported content types return `415` with `{"error":"application/json required"}`.
+Oversized bodies return `413` with `{"error":"request too large"}`. Malformed,
+non-object, unknown-field, trailing-data, and binding-validation failures return
+`400` with `{"error":"invalid request"}`. Login accepts email and password;
+registration additionally accepts username. Refresh and logout remain
+cookie-based and do not require JSON. Platform updates retain their existing
+omitted/null/empty field semantics and endpoint-specific validation.
+
 ## Request diagnostics
 
 The API writes request diagnostics as JSON to standard error using `log/slog`.

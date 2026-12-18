@@ -62,7 +62,7 @@ func TestAuthDatabaseFailureDiagnostics(t *testing.T) {
 		cookie                  *http.Cookie
 	}{
 		{http.MethodPost, "/auth/register", "auth.register", credentials("new@example.com", "new", testPassword), nil},
-		{http.MethodPost, "/auth/login", "auth.login", credentials("user@example.com", "", testPassword), nil},
+		{http.MethodPost, "/auth/login", "auth.login", loginCredentials("user@example.com", testPassword), nil},
 		{http.MethodGet, "/auth/me", "auth.me", nil, access},
 		{http.MethodPost, "/auth/refresh", "auth.refresh", nil, refresh},
 		{http.MethodPost, "/auth/logout", "auth.logout", nil, refresh},
@@ -124,7 +124,7 @@ func TestExpectedResponsesOnlyLogCompletion(t *testing.T) {
 		f.request(http.MethodGet, "/ready", nil),
 		f.request(http.MethodPost, "/auth/register", credentials("bad", "user", testPassword)),
 		f.request(http.MethodPost, "/auth/register", credentials("user@example.com", "other", testPassword)),
-		f.request(http.MethodPost, "/auth/login", credentials("user@example.com", "", "wrong-password")),
+		f.request(http.MethodPost, "/auth/login", loginCredentials("user@example.com", "wrong-password")),
 		f.request(http.MethodGet, "/me/platform", nil, access),
 	} {
 		requireRequestDiagnostics(t, f, response, "", "")

@@ -23,6 +23,11 @@ func credentials(email, username, password string) []byte {
 	return data
 }
 
+func loginCredentials(email, password string) []byte {
+	data, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	return data
+}
+
 func (f *apiFixture) register(t *testing.T) (*http.Cookie, *http.Cookie) {
 	t.Helper()
 	r := f.request("POST", "/auth/register", credentials("user@example.com", "testuser", testPassword))
@@ -101,7 +106,7 @@ func TestAuthDuplicatesAndLoginFailures(t *testing.T) {
 		}
 	}
 	var failure string
-	for _, body := range [][]byte{credentials("user@example.com", "", "wrong-password"), credentials("absent@example.com", "", testPassword)} {
+	for _, body := range [][]byte{loginCredentials("user@example.com", "wrong-password"), loginCredentials("absent@example.com", testPassword)} {
 		r := f.request("POST", "/auth/login", body)
 		requireStatus(t, r, 401)
 		if len(r.Result().Cookies()) != 0 {
@@ -115,7 +120,7 @@ func TestAuthDuplicatesAndLoginFailures(t *testing.T) {
 	if f.count(t, "SELECT count(*) FROM auth_sessions") != 1 {
 		t.Fatal("failure created a session")
 	}
-	r := f.request("POST", "/auth/login", credentials("USER@example.com", "", testPassword))
+	r := f.request("POST", "/auth/login", loginCredentials("USER@example.com", testPassword))
 	requireStatus(t, r, 200)
 	if f.count(t, "SELECT count(*) FROM auth_sessions") != 2 {
 		t.Fatal("login did not create an independent session")
@@ -246,7 +251,7 @@ func TestAuthRefreshRespectsAbsoluteLifetime(t *testing.T) {
 func TestAuthLogoutRevokesOnlyCurrentSession(t *testing.T) {
 	f := newAPIFixture(t)
 	firstAccess, firstRefresh := f.register(t)
-	login := f.request("POST", "/auth/login", credentials("user@example.com", "", testPassword))
+	login := f.request("POST", "/auth/login", loginCredentials("user@example.com", testPassword))
 	requireStatus(t, login, 200)
 	secondAccess := responseCookie(t, login, "access_token")
 	r := f.request("POST", "/auth/logout", nil, firstRefresh)
@@ -310,7 +315,7 @@ func TestAuthDatabaseFailureReturnsGenericError(t *testing.T) {
 	f := newAPIFixture(t)
 	access, refresh := f.register(t)
 	f.db.Close()
-	for _, r := range []*httptest.ResponseRecorder{f.request("GET", "/auth/me", nil, access), f.request("POST", "/auth/refresh", nil, refresh), f.request("POST", "/auth/logout", nil, refresh), f.request("POST", "/auth/login", credentials("user@example.com", "", testPassword))} {
+	for _, r := range []*httptest.ResponseRecorder{f.request("GET", "/auth/me", nil, access), f.request("POST", "/auth/refresh", nil, refresh), f.request("POST", "/auth/logout", nil, refresh), f.request("POST", "/auth/login", loginCredentials("user@example.com", testPassword))} {
 		requireStatus(t, r, 500)
 		body, _ := io.ReadAll(r.Result().Body)
 		if string(body) != `{"error":"internal server error"}` || len(r.Result().Cookies()) != 0 {

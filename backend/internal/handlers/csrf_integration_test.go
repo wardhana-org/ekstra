@@ -16,7 +16,7 @@ func TestCrossSiteMutationsDoNotChangeState(t *testing.T) {
 		method, path string
 		body         []byte
 	}{
-		{http.MethodPost, "/auth/login", credentials("user@example.com", "testuser", testPassword)},
+		{http.MethodPost, "/auth/login", loginCredentials("user@example.com", testPassword)},
 		{http.MethodPost, "/auth/register", credentials("other@example.com", "other", testPassword)},
 		{http.MethodPost, "/auth/refresh", nil},
 		{http.MethodPost, "/auth/logout", nil},
@@ -65,8 +65,12 @@ func TestCrossSiteMutationsDoNotChangeState(t *testing.T) {
 func TestAuthJSONContentType(t *testing.T) {
 	f := newAPIFixture(t)
 	for _, path := range []string{"/auth/login", "/auth/register"} {
+		authBody := credentials("user@example.com", "testuser", testPassword)
+		if path == "/auth/login" {
+			authBody = loginCredentials("user@example.com", testPassword)
+		}
 		for _, contentType := range []string{"", "text/plain", "application/json; charset"} {
-			request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(credentials("user@example.com", "testuser", testPassword)))
+			request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(authBody))
 			if contentType != "" {
 				request.Header.Set("Content-Type", contentType)
 			}

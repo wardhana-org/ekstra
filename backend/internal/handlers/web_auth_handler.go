@@ -75,13 +75,9 @@ type UserResponse struct {
 }
 
 func (h *WebAuthHandler) Login(c *gin.Context) {
-	if !requireJSONContentType(c) {
-		return
-	}
 	var req LoginRequest
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		writeInvalidRequest(c)
+	if !decodeJSONRequest(c, &req) {
 		return
 	}
 
@@ -268,13 +264,9 @@ type RegisterResponse struct {
 }
 
 func (h *WebAuthHandler) Register(c *gin.Context) {
-	if !requireJSONContentType(c) {
-		return
-	}
 	var req RegisterRequest
 
-	if err := c.ShouldBindJSON(&req); err != nil {
-		writeInvalidRequest(c)
+	if !decodeJSONRequest(c, &req) {
 		return
 	}
 

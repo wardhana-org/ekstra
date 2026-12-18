@@ -4,11 +4,11 @@ title: Authentication
 description: Database-backed users, sessions and opaque tokens with browser cookie handling.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: a72c130a76118aa537b5db30f1224e1dc0da3e64
 entity: backend/internal/services/auth_service.go
-sources: ["backend/internal/services/auth_service.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_register_service.go","backend/internal/services/auth_register_service_test.go","backend/internal/services/errors.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/services/auth_constants.go","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/json_request.go","backend/internal/handlers/auth_registration_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/models/auth_token_model.go","backend/internal/repository/user_repository.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/repository/auth_token_lifecycle_repository_test.go","backend/internal/middleware/auth.go","frontend/features/auth/session.ts","frontend/features/auth/api.ts","frontend/features/auth/actions.ts","frontend/features/auth/constants.ts","frontend/features/auth/components/auth-form.tsx","frontend/features/auth/return-path.ts","frontend/features/auth/types.ts","frontend/tests/auth/auth.spec.ts","frontend/tests/auth/fixtures.ts","frontend/tests/auth/username.spec.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
+sources: ["backend/internal/services/auth_service.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_register_service.go","backend/internal/services/auth_register_service_test.go","backend/internal/services/errors.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/services/auth_constants.go","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/json_request.go","backend/internal/handlers/auth_registration_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/models/auth_token_model.go","backend/internal/repository/user_repository.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/repository/auth_token_lifecycle_repository_test.go","backend/internal/middleware/auth.go","frontend/features/auth/session.ts","frontend/features/auth/api.ts","frontend/features/auth/actions.ts","frontend/features/auth/constants.ts","frontend/features/auth/components/auth-form.tsx","frontend/features/auth/return-path.ts","frontend/features/auth/types.ts","frontend/tests/auth/auth.spec.ts","frontend/tests/auth/fixtures.ts","frontend/tests/auth/username.spec.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/handlers/auth_integration_test.go","backend/internal/handlers/csrf_integration_test.go"]
 ---
 
 # Authentication
@@ -16,8 +16,8 @@ sources: ["backend/internal/services/auth_service.go","backend/internal/services
 `AuthService` manages database-backed authentication; the frontend `Session`
 union represents the browser's interpreted state, not a database session row.
 
-Claims were rechecked on 2026-12-18 against the request-diagnostics source commit
-recorded above.
+Shared-JSON claims and affected citations were rechecked against the working
+source. Recording the reviewed source commit is pending until these changes are committed.
 
 ## Why this shape
 
@@ -35,7 +35,7 @@ session so the browser does not discard credentials on a transient error.
   to be retried.
 - New registrations trim usernames and reject more than 32 Unicode code points
   before repository access, password hashing or session preparation. The
-  [handler](../../../backend/internal/handlers/web_auth_handler.go#L301) returns
+  [handler](../../../backend/internal/handlers/web_auth_handler.go#L293) returns
   `400` with `username must be 32 characters or fewer`. Existing longer usernames
   retain login and session access; PostgreSQL's 100-character column is unchanged.
   The [frontend action](../../../frontend/features/auth/actions.ts#L27) uses the
@@ -61,11 +61,14 @@ session so the browser does not discard credentials on a transient error.
   Session revocation and expiration take precedence; reuse outside the original
   deadline retains the existing session-revocation behavior.
 - [Lifetime constants](../../../backend/internal/services/auth_constants.go#L5)
-  define token/session durations. [Cookie handling](../../../backend/internal/handlers/web_auth_handler.go#L123)
+  define token/session durations. [Cookie handling](../../../backend/internal/handlers/web_auth_handler.go#L119)
   owns HTTP-only browser cookies; frontend [cookie forwarding](../../../frontend/features/auth/api.ts#L15)
   runs in Server Actions.
-- Login and registration require [JSON Content-Type](../../../backend/internal/handlers/json_request.go#L10)
-  and return `415` for unsupported values. Refresh and logout use only cookies.
+- Login and registration use the [shared strict JSON decoder](../../../backend/internal/handlers/json_request.go#L19):
+  at most 64 KiB, exactly one object, no unknown fields, and preserved required-field
+  and email validation. Unsupported content types return `415`, oversized bodies
+  `413`, and invalid JSON/fields `400`, using generic error messages. Valid JSON
+  whitespace is allowed; charset parameters remain supported. Refresh and logout use only cookies.
   All four go through the [shared request-source policy](backend-connection.md).
 - [Frontend session reading](../../../frontend/features/auth/session.ts#L18)
   distinguishes authenticated, anonymous, refresh-needed and unavailable.
@@ -104,7 +107,7 @@ session so the browser does not discard credentials on a transient error.
 ## See
 
 - Source: [AuthService](../../../backend/internal/services/auth_service.go#L5).
-- Checks: [API integration tests](../../../backend/internal/handlers/auth_integration_test.go#L33),
+- Checks: [API integration tests](../../../backend/internal/handlers/auth_integration_test.go#L38),
   [successive-rotation grace](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L14),
   [original-deadline reuse](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L57),
   [grace boundary units](../../../backend/internal/repository/auth_token_lifecycle_repository_test.go#L8),
@@ -115,5 +118,7 @@ session so the browser does not discard credentials on a transient error.
   [existing long-username access](../../../backend/internal/handlers/auth_username_integration_test.go#L60),
   [browser username boundaries](../../../frontend/tests/auth/username.spec.ts#L3),
   [auth media-type coverage](../../../backend/internal/handlers/csrf_integration_test.go#L65),
+  [decoder boundaries and validation](../../../backend/internal/handlers/json_request_test.go#L14),
+  [strict auth JSON and preserved state](../../../backend/internal/handlers/json_request_integration_test.go#L13),
   [browser auth tests](../../../frontend/tests/auth/auth.spec.ts#L14),
   [test commands](../../../TESTING.md).

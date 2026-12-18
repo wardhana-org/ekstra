@@ -4,43 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
-	"net/http"
 
-	"github.com/gin-gonic/gin"
 	"github.com/wardhana-org/ekstra/backend/internal/services"
 )
-
-const maxPlatformRequestBytes = 64 * 1024
-
-// Platform mutations reject unknown fields, oversized bodies and extra JSON values.
-func decodePlatformRequest(c *gin.Context, target any) bool {
-	if !requireJSONContentType(c) {
-		return false
-	}
-	data, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxPlatformRequestBytes))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeError(c, http.StatusRequestEntityTooLarge, "request too large")
-		} else {
-			writeInvalidRequest(c)
-		}
-		return false
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		writeInvalidRequest(c)
-		return false
-	}
-	var trailingValue json.RawMessage
-	if decoder.Decode(&trailingValue) != io.EOF {
-		writeInvalidRequest(c)
-		return false
-	}
-	return true
-}
 
 func (request UpdatePlatformRequest) toServiceInput(ownerID int64) (services.UpdatePlatformInput, error) {
 	input := services.UpdatePlatformInput{OwnerUserID: ownerID}

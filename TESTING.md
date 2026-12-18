@@ -64,6 +64,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 |---|---|
 | Auth units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest, fixed-time refresh-grace boundaries and replacement states, invalid usernames rejected before repository access |
 | HTTP diagnostics units | Generated request IDs, correlation and safe completion fields, expected versus unexpected failures, wrapped error classification, panic recovery before/after response writing, broken connections, and exclusion of request secrets and error/panic text |
+| JSON decoding units | Supported media types, exactly one object, unknown fields, type and binding validation, JSON whitespace, exact 64 KiB boundary, unknown Content-Length, and unreadable bodies |
 | API and PostgreSQL | Registration validation and duplicates, atomic registration rollback and retry, concurrent registration conflicts, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
 | Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
@@ -99,6 +100,14 @@ and one correlated INFO completion for auth handlers, protected-route middleware
 and platform handlers. Registration failure triggers also verify diagnostic
 context. Tests retain generic error bodies and cookie preservation, while
 readiness, validation and conflict responses only receive completion records.
+
+Login and registration strict-JSON regressions reject unknown fields, trailing
+data, invalid payloads, unsupported content types and bodies over 64 KiB without
+creating or revoking records or issuing cookies. Valid requests exactly at the
+limit still authenticate. Rejections retain request IDs and INFO completion
+records without ERROR diagnostics or leaked credentials. Login test payloads
+contain only email and password; a username is explicitly tested as unsupported.
+Platform regressions retain strict decoding and omitted/null/empty PATCH behavior.
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping

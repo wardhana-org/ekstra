@@ -34,7 +34,7 @@ func writePlatformError(c *gin.Context, operation string, err error) {
 
 func (h *PlatformHandler) Create(c *gin.Context) {
 	var request CreatePlatformRequest
-	if !decodePlatformRequest(c, &request) {
+	if !decodeJSONRequest(c, &request) {
 		return
 	}
 	platform, err := h.platformService.Create(c.Request.Context(), services.CreatePlatformInput{
@@ -61,7 +61,7 @@ func (h *PlatformHandler) Owned(c *gin.Context) {
 
 func (h *PlatformHandler) Update(c *gin.Context) {
 	var request UpdatePlatformRequest
-	if !decodePlatformRequest(c, &request) {
+	if !decodeJSONRequest(c, &request) {
 		return
 	}
 	input, err := request.toServiceInput(middleware.CurrentUser(c).ID)

@@ -3,10 +3,10 @@ type: process
 title: Create a creator platform
 description: An active authenticated user creates one private platform with a unique slug.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: a72c130a76118aa537b5db30f1224e1dc0da3e64
-sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","backend/cmd/api/main.go","backend/internal/middleware/auth.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
+sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","backend/cmd/api/main.go","backend/internal/middleware/auth.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/creator-platform.md"]
 ---
@@ -16,8 +16,8 @@ produces: ["../objects/creator-platform.md"]
 An authenticated active user supplies profile details and receives one owned,
 private platform.
 
-Claims were rechecked on 2026-12-18 against the request-diagnostics source commit
-recorded above.
+Shared-JSON claims and affected citations were rechecked against the working
+source. Recording the reviewed source commit is pending until these changes are committed.
 
 ## Input → Movement → Output
 
@@ -38,7 +38,7 @@ while database uniqueness closes concurrent creation races.
    [request-source check](../objects/backend-connection.md) before
    [active-user middleware](../../../backend/internal/middleware/auth.go#L21).
 3. [Create handler](../../../backend/internal/handlers/platform_handler.go#L35)
-   uses [strict decoding](../../../backend/internal/handlers/platform_request.go#L17)
+   uses [strict decoding](../../../backend/internal/handlers/json_request.go#L19)
    and obtains owner ID from authenticated state.
    Unexpected authentication or handler failures retain generic responses and
    record safe diagnostics through the shared backend request context.
