@@ -4,9 +4,9 @@ title: Backend connection
 description: Server-side Next.js requests and the browser API proxy boundary to Go.
 cluster: core
 universe: live
-status: stale
-verified_on: 2026-12-16
-verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
+status: verified
+verified_on: 2026-12-18
+verified_commit: a72c130a76118aa537b5db30f1224e1dc0da3e64
 entity: frontend/lib/backend.ts
 sources: ["frontend/lib/backend.ts","frontend/features/auth/api.ts","frontend/features/platforms/api.ts","frontend/next.config.ts","docker/nginx/local.conf","backend/cmd/api/main.go","backend/internal/middleware/csrf.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/middleware/diagnostics_test.go","backend/internal/diagnostics/errors_test.go"]
 ---
@@ -18,8 +18,8 @@ rewrites are the separate browser-facing proxy path.
 
 ## Why this shape
 
-Request-diagnostics claims were reviewed against the working source. Recording
-the reviewed source commit is pending until these changes are committed.
+Claims were rechecked on 2026-12-18 against the request-diagnostics source commit
+recorded above.
 
 Feature code shares cookie forwarding, no-store requests, timeouts and transport
 error handling. Go routes have no `/api` prefix; public proxy URLs do. Mixing
