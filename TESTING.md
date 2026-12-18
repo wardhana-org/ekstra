@@ -130,6 +130,13 @@ Logout, session expiry, non-rotation revocations and invalid replacement links
 remain rejected. The browser conflict test rotates twice in a separate client
 before recovering the original browser with the latest credentials.
 
+Invalid-refresh policy unit tests use explicit timestamps to verify race/reuse
+classification and rejection precedence for unrevoked tokens, revoked sessions,
+and exact/past idle or absolute expiration. Each rejection guard is tested against
+otherwise-valid grace and otherwise-reuse states. The original grace-predicate
+cases remain covered. PostgreSQL session-rejection cases compare complete session,
+token and security-event snapshots to verify that rejection performs no writes.
+
 ## Faster checks and reports
 
 The unit tests need neither Docker nor a running application:

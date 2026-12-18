@@ -104,7 +104,15 @@ func TestAuthRefreshGraceDoesNotOverrideInvalidState(t *testing.T) {
 			} else {
 				f.exec(t, tc.sql)
 			}
+			rejectOnly := tc.name == "revoked session" || tc.name == "expired session" || tc.name == "absolute expiry" || tc.name == "logout"
+			before := ""
+			if rejectOnly {
+				before = snapshotRefreshState(t, f)
+			}
 			requireStatus(t, f.request(http.MethodPost, "/auth/refresh", nil, initialRefresh), http.StatusUnauthorized)
+			if rejectOnly && snapshotRefreshState(t, f) != before {
+				t.Fatal("session rejection changed records or wrote a security event")
+			}
 			requireStatus(t, f.request(http.MethodGet, "/auth/me", nil, latestAccess), http.StatusUnauthorized)
 			if f.count(t, "SELECT count(*) FROM auth_security_events WHERE event_type='refresh_token_race'") != 0 {
 				t.Fatal("invalid state was accepted as a refresh race")
@@ -162,4 +170,20 @@ func (f *apiFixture) refreshGraceDeadline(t *testing.T, refresh *http.Cookie) ti
 		t.Fatal(err)
 	}
 	return deadline
+}
+
+func snapshotRefreshState(t *testing.T, f *apiFixture) string {
+	t.Helper()
+	var snapshot string
+	err := f.db.QueryRow(t.Context(), `
+		SELECT jsonb_build_object(
+			'sessions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM auth_sessions s),
+			'tokens', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM auth_tokens t),
+			'events', (SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM auth_security_events e)
+		)::text
+	`).Scan(&snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
 }

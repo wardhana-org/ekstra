@@ -177,14 +177,6 @@ func (r *AuthRepository) RotateRefreshToken(ctx context.Context, input RotateRef
 	}, nil
 }
 
-type invalidRefreshTokenAction int
-
-const (
-	invalidRefreshTokenUnknown invalidRefreshTokenAction = iota
-	invalidRefreshTokenRace
-	invalidRefreshTokenReuse
-)
-
 type invalidRefreshTokenInput struct {
 	TokenHash string
 	Now       time.Time
@@ -221,28 +213,24 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 
 	var tokenID int64
 	var sessionID int64
-	var tokenRevokedAt *time.Time
-	var race refreshTokenRaceState
+	var state invalidRefreshTokenState
 	var userID int64
-	var sessionExpiresAt time.Time
-	var sessionAbsoluteExpiresAt time.Time
-	var sessionRevokedAt *time.Time
 
 	err := tx.QueryRow(ctx, query, input.TokenHash).Scan(
 		&tokenID,
 		&sessionID,
-		&tokenRevokedAt,
-		&race.RevokedReason,
-		&race.ReplacementID,
-		&race.GraceExpiresAt,
+		&state.TokenRevokedAt,
+		&state.Race.RevokedReason,
+		&state.Race.ReplacementID,
+		&state.Race.GraceExpiresAt,
 		&userID,
-		&sessionExpiresAt,
-		&sessionAbsoluteExpiresAt,
-		&sessionRevokedAt,
-		&race.ReplacementExpiresAt,
-		&race.ReplacementRevokedAt,
-		&race.ReplacementRevokedReason,
-		&race.ReplacementSuccessorID,
+		&state.SessionExpiresAt,
+		&state.SessionAbsoluteExpiresAt,
+		&state.SessionRevokedAt,
+		&state.Race.ReplacementExpiresAt,
+		&state.Race.ReplacementRevokedAt,
+		&state.Race.ReplacementRevokedReason,
+		&state.Race.ReplacementSuccessorID,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -252,14 +240,12 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 		return invalidRefreshTokenUnknown, err
 	}
 
-	if tokenRevokedAt == nil ||
-		sessionRevokedAt != nil ||
-		!sessionExpiresAt.After(input.Now) ||
-		!sessionAbsoluteExpiresAt.After(input.Now) {
+	action := classifyInvalidRefreshToken(input.Now, state)
+	if action == invalidRefreshTokenUnknown {
 		return invalidRefreshTokenUnknown, nil
 	}
 
-	if isRefreshTokenRace(input.Now, race) {
+	if action == invalidRefreshTokenRace {
 		if err := insertAuthSecurityEvent(ctx, tx, authSecurityEventInput{
 			UserID:    &userID,
 			SessionID: &sessionID,
@@ -298,39 +284,6 @@ func handleInvalidRefreshToken(ctx context.Context, tx pgx.Tx, input invalidRefr
 	}
 
 	return invalidRefreshTokenReuse, nil
-}
-
-type refreshTokenRaceState struct {
-	RevokedReason            *string
-	ReplacementID            *int64
-	GraceExpiresAt           *time.Time
-	ReplacementExpiresAt     *time.Time
-	ReplacementRevokedAt     *time.Time
-	ReplacementRevokedReason *string
-	ReplacementSuccessorID   *int64
-}
-
-func isRefreshTokenRace(now time.Time, state refreshTokenRaceState) bool {
-	if state.RevokedReason == nil || *state.RevokedReason != authTokenRevokedReasonRotated {
-		return false
-	}
-
-	if state.ReplacementID == nil || state.GraceExpiresAt == nil || !state.GraceExpiresAt.After(now) {
-		return false
-	}
-
-	if state.ReplacementExpiresAt == nil || !state.ReplacementExpiresAt.After(now) {
-		return false
-	}
-
-	if state.ReplacementRevokedAt == nil {
-		return true
-	}
-
-	// Further normal rotations preserve this token's original, bounded grace window.
-	return state.ReplacementRevokedReason != nil &&
-		*state.ReplacementRevokedReason == authTokenRevokedReasonRotated &&
-		state.ReplacementSuccessorID != nil
 }
 
 func minTime(a time.Time, b time.Time) time.Time {

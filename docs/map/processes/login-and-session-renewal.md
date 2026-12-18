@@ -3,10 +3,10 @@ type: process
 title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
-sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
+sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/repository/auth_refresh_policy.go","backend/internal/repository/auth_refresh_policy_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -16,8 +16,8 @@ produces: ["../objects/authentication.md"]
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
 
-Claims were rechecked on 2026-12-18 against the strict-JSON source commit
-recorded above.
+Refresh-policy claims were rechecked against the working source. Source-commit
+verification is pending until these changes are committed.
 
 ## Input → Movement → Output
 
@@ -58,6 +58,10 @@ rotation and service failures need distinct handling to preserve valid cookies.
    A delayed ancestor-token retry can still receive `409` after its replacement
    rotates normally again, provided the ancestor's original five-second grace
    remains valid. Neither retries nor successor rotations renew that deadline.
+   A private [state classifier](../../../backend/internal/repository/auth_refresh_policy.go#L23)
+   decides rejection, race or reuse after the invalid-token query. Database reads,
+   locks, revocation and security-event writes stay inside the existing transaction.
+   Session rejection takes precedence and adds no events or revocation changes.
 5. On 409 the action offers recovery without applying replacement/clear cookies;
    on 401 it applies the backend's clearing cookies; on service failure it keeps
    cookies. Success applies new cookies and redirects through the
@@ -85,7 +89,8 @@ rotation and service failures need distinct handling to preserve valid cookies.
 - Objects: [authentication](../objects/authentication.md), [transport](../objects/backend-connection.md).
 - Source: [auth actions](../../../frontend/features/auth/actions.ts#L14).
 - Checks: [concurrent refresh/reuse](../../../backend/internal/handlers/auth_integration_test.go#L177),
-  [retry concurrent with successor rotation](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L116),
+  [retry concurrent with successor rotation](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L124),
+  [classification and guard precedence](../../../backend/internal/repository/auth_refresh_policy_test.go#L76),
   [invalid-session and replacement states](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L83),
   [cross-origin rejection](../../../backend/internal/handlers/csrf_integration_test.go#L12),
   [existing long-username access](../../../backend/internal/handlers/auth_username_integration_test.go#L60),
