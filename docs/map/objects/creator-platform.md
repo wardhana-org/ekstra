@@ -4,9 +4,9 @@ title: Creator platform
 description: Owner-managed creator identity, profile and public visibility.
 cluster: core
 universe: live
-status: stale
+status: verified
 verified_on: 2026-12-18
-verified_commit: a72c130a76118aa537b5db30f1224e1dc0da3e64
+verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
 entity: backend/internal/models/platform_model.go
 sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
 ---
@@ -18,8 +18,8 @@ anonymous response shape.
 
 ## Why this shape
 
-Shared-JSON claims and affected citations were rechecked against the working
-source. Recording the reviewed source commit is pending until these changes are committed.
+Claims were rechecked on 2026-12-18 against the strict-JSON source commit
+recorded above.
 
 Ownership comes from authenticated user state. Database uniqueness enforces one
 platform per user even under concurrent creation; public responses expose a
