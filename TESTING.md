@@ -63,6 +63,7 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 | Layer | Behaviors |
 |---|---|
 | Auth units | Independent password salts, correct/wrong passwords, byte and Unicode boundaries, malformed or excessive Argon2 parameters, rehash detection, token format and known SHA-256 digest, fixed-time refresh-grace boundaries and replacement states, invalid usernames rejected before repository access |
+| HTTP diagnostics units | Generated request IDs, correlation and safe completion fields, expected versus unexpected failures, wrapped error classification, panic recovery before/after response writing, broken connections, and exclusion of request secrets and error/panic text |
 | API and PostgreSQL | Registration validation and duplicates, atomic registration rollback and retry, concurrent registration conflicts, generic login failures, hashed secret storage, safe public responses, independent sessions, token type confusion, expiry and revocation, concurrent refresh, refresh reuse and security events, absolute lifetime, logout replay rejection, refresh transaction rollback, cookie attributes, generic database failures |
 | Browser | Homepage/navigation, account protection, registration and confirmation errors, duplicate email/username, login failures and success, session persistence, logout and revoked-token replay, renewal, safe return URLs, invalid refresh, conflict recovery, service failure and retry, separation between browser sessions |
 | Browser request protection | Cross-origin mutation rejection before cookie or database changes, independent JSON media-type checks, direct Go and Next.js rewrite coverage, and working same-origin and server-to-server requests |
@@ -91,6 +92,13 @@ login/session access for existing longer usernames. Browser tests check the same
 32/33 boundary with JavaScript enabled and disabled. The form displays the limit;
 the frontend action and Go service enforce it without counting UTF-16 units as
 characters. Generated browser usernames stay short enough for prefixed variants.
+
+Request diagnostics use a separate JSON log buffer per API fixture, without
+changing global loggers. Database-failure regressions verify one ERROR record
+and one correlated INFO completion for auth handlers, protected-route middleware,
+and platform handlers. Registration failure triggers also verify diagnostic
+context. Tests retain generic error bodies and cookie preservation, while
+readiness, validation and conflict responses only receive completion records.
 
 Browser flows use the real backend. A test-only proxy can return HTTP 503 for a
 specific test's token to exercise server-side failure handling without stopping

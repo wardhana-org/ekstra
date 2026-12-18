@@ -37,6 +37,7 @@ func TestAuthRegistrationFailureRollsBackAndCanRetry(t *testing.T) {
 			body := credentials("retry@example.com", "retryuser", testPassword)
 			failed := f.request(http.MethodPost, "/auth/register", body)
 			requireStatus(t, failed, http.StatusInternalServerError)
+			requireRequestDiagnostics(t, f, failed, "auth.register", "postgresql")
 			if failed.Body.String() != `{"error":"internal server error"}` {
 				t.Fatalf("unexpected registration failure: %s", failed.Body.String())
 			}

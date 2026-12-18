@@ -12,6 +12,7 @@ backend/
   internal/
     config/
     database/
+    diagnostics/
     handlers/
     middleware/
     models/
@@ -86,6 +87,42 @@ It should not:
 - Know about HTTP requests or Gin.
 
 Feature-specific database queries should eventually live in a repository package, not in `internal/database`.
+
+## Request diagnostics
+
+The API writes request diagnostics as JSON to standard error using `log/slog`.
+Each request handled by the router's middleware gets a new server-generated
+`X-Request-ID`; client-provided IDs are ignored. Match that response header to
+`request_id` in the logs. Next.js Server Actions do not expose this header to the
+browser, so these IDs currently identify individual backend requests rather than
+an end-to-end browser workflow.
+
+INFO completion records include `method`, the matched `route` template (or
+`unmatched`), `status`, and `duration_ms`. Unexpected handler or authentication
+middleware failures also produce an ERROR record with an `operation`, `error_type`,
+and `error_kind`. PostgreSQL failures include `db_code`, `db_table`, and
+`db_constraint`. Readiness failures retain their existing 503 response and only
+produce a completion record. Expected validation, authentication, and conflict
+responses are not ERROR records.
+
+Diagnostics omit query strings, raw paths, request/response headers, client IPs,
+bodies, arbitrary error messages, and database connection settings. Unknown
+errors retain their Go type but no message; PostgreSQL messages and details are
+excluded because they may contain submitted values. Recovered panics include
+their type and stack-frame locations, without panic text or request dumps.
+Panic recovery returns the generic JSON 500 when the response has not started;
+otherwise it aborts without appending a second response. Broken connections are
+aborted without another response or failure record.
+
+For local Compose development, inspect the backend container output with:
+
+```powershell
+docker compose -f docker-compose.local.dev.yml logs --follow backend
+```
+
+The build-mode equivalent uses `docker-compose.local.build.yml`. Startup and
+configuration messages retain their existing logging behavior; no external log
+collector or frontend request-ID display is configured.
 
 ## Route Registration
 

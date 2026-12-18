@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/wardhana-org/ekstra/backend/internal/diagnostics"
 	"github.com/wardhana-org/ekstra/backend/internal/models"
 	"github.com/wardhana-org/ekstra/backend/internal/services"
 )
@@ -33,6 +34,7 @@ func RequireActiveUser(auth AccessAuthenticator, cookieName string) gin.HandlerF
 			if errors.Is(err, services.ErrUnauthenticated) {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthenticated"})
 			} else {
+				diagnostics.Unexpected(c, "auth.require_active_user", err)
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 			}
 			return

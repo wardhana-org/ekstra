@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/wardhana-org/ekstra/backend/internal/diagnostics"
 )
 
 func writeInvalidRequest(c *gin.Context) {
@@ -14,7 +15,8 @@ func writeUnauthenticated(c *gin.Context) {
 	writeError(c, http.StatusUnauthorized, "unauthenticated")
 }
 
-func writeInternalServerError(c *gin.Context) {
+func writeInternalServerError(c *gin.Context, operation string, err error) {
+	diagnostics.Unexpected(c, operation, err)
 	writeError(c, http.StatusInternalServerError, "internal server error")
 }
 

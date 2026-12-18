@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/wardhana-org/ekstra/backend/internal/config"
@@ -34,8 +36,9 @@ func main() {
 	authCookieConfig.SameSite = cfg.AuthCookieSameSite
 
 	//router init
-	router := gin.Default()
-	router.Use(middleware.ProtectAgainstCSRF())
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	router := gin.New()
+	router.Use(middleware.RequestDiagnostics(logger), middleware.SafeRecovery(), middleware.ProtectAgainstCSRF())
 	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		log.Fatal("failed to configure trusted proxies: ", err)
 	}

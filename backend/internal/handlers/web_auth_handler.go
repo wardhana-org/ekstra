@@ -109,7 +109,7 @@ func (h *WebAuthHandler) Login(c *gin.Context) {
 			return
 		}
 
-		writeInternalServerError(c)
+		writeInternalServerError(c, "auth.login", err)
 		return
 	}
 
@@ -177,7 +177,7 @@ func (h *WebAuthHandler) Me(c *gin.Context) {
 			return
 		}
 
-		writeInternalServerError(c)
+		writeInternalServerError(c, "auth.me", err)
 		return
 	}
 
@@ -189,7 +189,7 @@ func (h *WebAuthHandler) Me(c *gin.Context) {
 func (h *WebAuthHandler) Logout(c *gin.Context) {
 	refreshToken, _ := c.Cookie(h.cookies.RefreshTokenName)
 	if err := h.authService.Logout(c.Request.Context(), refreshToken); err != nil {
-		writeInternalServerError(c)
+		writeInternalServerError(c, "auth.logout", err)
 		return
 	}
 
@@ -227,7 +227,7 @@ func (h *WebAuthHandler) Refresh(c *gin.Context) {
 			return
 		}
 
-		writeInternalServerError(c)
+		writeInternalServerError(c, "auth.refresh", err)
 		return
 	}
 
@@ -308,7 +308,7 @@ func (h *WebAuthHandler) Register(c *gin.Context) {
 			return
 		}
 
-		writeInternalServerError(c)
+		writeInternalServerError(c, "auth.register", err)
 		return
 	}
 

@@ -4,11 +4,11 @@ title: Authentication
 description: Database-backed users, sessions and opaque tokens with browser cookie handling.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: 44f815035a100df499ca14167efcb25cc4184f20
 entity: backend/internal/services/auth_service.go
-sources: ["backend/internal/services/auth_service.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_register_service.go", "backend/internal/services/auth_register_service_test.go", "backend/internal/services/errors.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/services/auth_constants.go", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/auth_registration_integration_test.go", "backend/internal/handlers/auth_username_integration_test.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/models/auth_token_model.go", "backend/internal/repository/user_repository.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go", "backend/internal/repository/auth_token_lifecycle_repository_test.go", "backend/internal/middleware/auth.go", "frontend/features/auth/session.ts", "frontend/features/auth/api.ts", "frontend/features/auth/actions.ts", "frontend/features/auth/constants.ts", "frontend/features/auth/components/auth-form.tsx", "frontend/features/auth/return-path.ts", "frontend/features/auth/types.ts", "frontend/tests/auth/auth.spec.ts", "frontend/tests/auth/fixtures.ts", "frontend/tests/auth/username.spec.ts"]
+sources: ["backend/internal/services/auth_service.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_register_service.go","backend/internal/services/auth_register_service_test.go","backend/internal/services/errors.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/services/auth_constants.go","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/json_request.go","backend/internal/handlers/auth_registration_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/models/auth_token_model.go","backend/internal/repository/user_repository.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/repository/auth_token_lifecycle_repository_test.go","backend/internal/middleware/auth.go","frontend/features/auth/session.ts","frontend/features/auth/api.ts","frontend/features/auth/actions.ts","frontend/features/auth/constants.ts","frontend/features/auth/components/auth-form.tsx","frontend/features/auth/return-path.ts","frontend/features/auth/types.ts","frontend/tests/auth/auth.spec.ts","frontend/tests/auth/fixtures.ts","frontend/tests/auth/username.spec.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
 ---
 
 # Authentication
@@ -16,8 +16,8 @@ sources: ["backend/internal/services/auth_service.go", "backend/internal/service
 `AuthService` manages database-backed authentication; the frontend `Session`
 union represents the browser's interpreted state, not a database session row.
 
-Claims were rechecked on 2026-12-18 against the username-limit source commit
-recorded above.
+Diagnostic claims were reviewed against the working source. Recording the
+reviewed source commit is pending; the revision above records prior verification.
 
 ## Why this shape
 
@@ -69,8 +69,13 @@ session so the browser does not discard credentials on a transient error.
   All four go through the [shared request-source policy](backend-connection.md).
 - [Frontend session reading](../../../frontend/features/auth/session.ts#L18)
   distinguishes authenticated, anonymous, refresh-needed and unavailable.
-  [Creator middleware](../../../backend/internal/middleware/auth.go#L20)
+  [Creator middleware](../../../backend/internal/middleware/auth.go#L21)
   additionally requires an active user.
+- Unexpected auth handler and creator-authentication failures emit one ERROR
+  through [shared diagnostics](../../../backend/internal/handlers/response.go#L18),
+  correlated with the response's backend request ID and completion log.
+  [Expected auth errors](../../../backend/internal/handlers/diagnostics_integration_test.go#L119)
+  only log completion; generic error responses and cookie behavior are preserved.
 
 ## Connected to
 
@@ -104,7 +109,7 @@ session so the browser does not discard credentials on a transient error.
   [original-deadline reuse](../../../backend/internal/handlers/auth_refresh_grace_integration_test.go#L57),
   [grace boundary units](../../../backend/internal/repository/auth_token_lifecycle_repository_test.go#L8),
   [registration rollback and retry](../../../backend/internal/handlers/auth_registration_integration_test.go#L14),
-  [concurrent registration conflicts](../../../backend/internal/handlers/auth_registration_integration_test.go#L65),
+  [concurrent registration conflicts](../../../backend/internal/handlers/auth_registration_integration_test.go#L66),
   [early username rejection](../../../backend/internal/services/auth_register_service_test.go#L9),
   [username boundaries and trimming](../../../backend/internal/handlers/auth_username_integration_test.go#L12),
   [existing long-username access](../../../backend/internal/handlers/auth_username_integration_test.go#L60),

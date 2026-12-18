@@ -3,10 +3,10 @@ type: process
 title: Create a creator platform
 description: An active authenticated user creates one private platform with a unique slug.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-16
 verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
-sources: ["frontend/features/platforms/actions.ts", "frontend/features/platforms/api.ts", "backend/cmd/api/main.go", "backend/internal/middleware/auth.go", "backend/internal/handlers/platform_handler.go", "backend/internal/handlers/platform_request.go", "backend/internal/services/platform_management_service.go", "backend/internal/repository/platform_repository.go", "backend/migrations/000008_enforce_single_platform_owner.up.sql"]
+sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","backend/cmd/api/main.go","backend/internal/middleware/auth.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/creator-platform.md"]
 ---
@@ -15,6 +15,9 @@ produces: ["../objects/creator-platform.md"]
 
 An authenticated active user supplies profile details and receives one owned,
 private platform.
+
+Affected diagnostics and source citations were rechecked against the working
+source; recording the source commit is pending until these changes are committed.
 
 ## Input → Movement → Output
 
@@ -31,12 +34,14 @@ while database uniqueness closes concurrent creation races.
 
 1. [createPlatform](../../../frontend/features/platforms/actions.ts#L34) uses the
    shared mutation action and [creator-session checks](../../../frontend/features/platforms/api.ts#L23).
-2. [Route wiring](../../../backend/cmd/api/main.go#L66) applies the
+2. [Route wiring](../../../backend/cmd/api/main.go#L69) applies the
    [request-source check](../objects/backend-connection.md) before
-   [active-user middleware](../../../backend/internal/middleware/auth.go#L20).
+   [active-user middleware](../../../backend/internal/middleware/auth.go#L21).
 3. [Create handler](../../../backend/internal/handlers/platform_handler.go#L35)
    uses [strict decoding](../../../backend/internal/handlers/platform_request.go#L17)
    and obtains owner ID from authenticated state.
+   Unexpected authentication or handler failures retain generic responses and
+   record safe diagnostics through the shared backend request context.
 4. [Service](../../../backend/internal/services/platform_management_service.go#L11)
    normalizes input and checks existing ownership. [Repository](../../../backend/internal/repository/platform_repository.go#L56)
    inserts private/active defaults and translates unique conflicts. The

@@ -3,10 +3,10 @@ type: process
 title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: 44f815035a100df499ca14167efcb25cc4184f20
-sources: ["frontend/features/auth/actions.ts", "frontend/features/auth/api.ts", "frontend/features/auth/session.ts", "frontend/features/auth/return-path.ts", "frontend/app/session/page.tsx", "frontend/tests/auth/auth.spec.ts", "backend/internal/handlers/web_auth_handler.go", "backend/internal/handlers/auth_refresh_grace_integration_test.go", "backend/internal/handlers/auth_username_integration_test.go", "backend/internal/services/auth_login_service.go", "backend/internal/services/auth_session_service.go", "backend/internal/services/auth_token_service.go", "backend/internal/repository/auth_session_repository.go", "backend/internal/repository/auth_token_lifecycle_repository.go"]
+sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -16,8 +16,8 @@ produces: ["../objects/authentication.md"]
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
 
-Claims were rechecked on 2026-12-18 against the username-limit source commit
-recorded above.
+Diagnostic claims were reviewed against the working source. Recording the
+reviewed source commit is pending; the revision above records prior verification.
 
 ## Input → Movement → Output
 
@@ -60,6 +60,9 @@ rotation and service failures need distinct handling to preserve valid cookies.
    on 401 it applies the backend's clearing cookies; on service failure it keeps
    cookies. Success applies new cookies and redirects through the
    [allowed return-path policy](../../../frontend/features/auth/return-path.ts#L1).
+   Unexpected Go failures preserve these responses and cookies while recording
+   a safe ERROR diagnostic and correlated request completion. Backend request IDs
+   are not exposed through the Server Action redirect.
 
 ## If you change this
 

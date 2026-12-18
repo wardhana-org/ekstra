@@ -4,11 +4,11 @@ title: Creator platform
 description: Owner-managed creator identity, profile and public visibility.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-16
 verified_commit: e78fba10d4cbcdc40dd8305661e2201b04b1eaa8
 entity: backend/internal/models/platform_model.go
-sources: ["backend/internal/models/platform_model.go", "backend/internal/handlers/platform_handler.go", "backend/internal/handlers/platform_request.go", "backend/internal/handlers/json_request.go", "backend/internal/handlers/platform_types.go", "backend/internal/services/platform_management_service.go", "backend/internal/services/platform_validation.go", "backend/internal/repository/platform_repository.go", "backend/internal/middleware/auth.go", "backend/migrations/000008_enforce_single_platform_owner.up.sql", "frontend/features/platforms/types.ts", "frontend/features/platforms/api.ts", "frontend/features/platforms/actions.ts"]
+sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go"]
 ---
 
 # Creator platform
@@ -17,6 +17,9 @@ sources: ["backend/internal/models/platform_model.go", "backend/internal/handler
 anonymous response shape.
 
 ## Why this shape
+
+Diagnostic claims and affected source citations were reviewed against the working
+source. Source-commit verification is pending until these changes are committed.
 
 Ownership comes from authenticated user state. Database uniqueness enforces one
 platform per user even under concurrent creation; public responses expose a
@@ -39,6 +42,11 @@ deliberate subset instead of leaking the owner-management record.
 - [Public lookup](../../../backend/internal/repository/platform_repository.go#L103)
   requires a public, active platform. [Frontend reads](../../../frontend/features/platforms/api.ts#L30)
   distinguish missing, forbidden and service-unavailable responses.
+- Unexpected [handler failures](../../../backend/internal/handlers/platform_handler.go#L20)
+  retain generic responses while recording a static platform operation and safe
+  diagnostic attributes. Authentication failures are recorded by middleware
+  before the handler runs. [Database regressions](../../../backend/internal/handlers/diagnostics_integration_test.go#L95)
+  check correlation without exposing database details or changing cookies.
 
 ## Connected to
 

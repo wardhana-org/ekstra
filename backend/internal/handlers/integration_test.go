@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +20,7 @@ import (
 type apiFixture struct {
 	db     *pgxpool.Pool
 	router http.Handler
+	logs   *bytes.Buffer
 }
 
 func newAPIFixture(t *testing.T) *apiFixture {
@@ -34,10 +36,13 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	platformHandler := NewPlatformHandler(platformService)
 
 	router := gin.New()
-	router.Use(middleware.ProtectAgainstCSRF())
+	logs := new(bytes.Buffer)
+	router.Use(middleware.RequestDiagnostics(slog.New(slog.NewJSONHandler(logs, nil))), middleware.SafeRecovery(), middleware.ProtectAgainstCSRF())
 	if err := router.SetTrustedProxies(nil); err != nil {
 		t.Fatal(err)
 	}
+	router.GET("/live", Live())
+	router.GET("/ready", Ready(database))
 	router.POST("/auth/register", authHandler.Register)
 	router.POST("/auth/login", authHandler.Login)
 	router.GET("/auth/me", authHandler.Me)
@@ -49,7 +54,7 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	creatorRoutes.POST("/platforms", platformHandler.Create)
 	creatorRoutes.GET("/me/platform", platformHandler.Owned)
 	creatorRoutes.PATCH("/me/platform", platformHandler.Update)
-	return &apiFixture{db: database, router: router}
+	return &apiFixture{db: database, router: router, logs: logs}
 }
 
 func (fixture *apiFixture) request(method, path string, body []byte, cookies ...*http.Cookie) *httptest.ResponseRecorder {
