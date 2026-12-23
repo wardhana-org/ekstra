@@ -3,4 +3,4 @@
 
 - [Change platform visibility](change-platform-visibility.md) — Owner-controlled launch/hide updates and anonymous public-profile lookup. (verified; live)
 - [Create a creator platform](create-platform.md) — An active authenticated user creates one private platform with a unique slug. (verified; live)
-- [Login and session renewal](login-and-session-renewal.md) — Credential login, cookie application, expired-session recovery and conflict handling. (verified; live)
+- [Login and session renewal](login-and-session-renewal.md) — Credential login, cookie application, expired-session recovery and conflict handling. (stale; live)

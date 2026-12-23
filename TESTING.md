@@ -75,8 +75,20 @@ tests without `-race`, avoiding a dependency on a separate C compiler toolchain.
 Handler tests use a neutral API fixture and explicit route wiring. Ownership
 constraint and migration rollback tests live alongside migrations and use the
 database utility directly, without starting an auth or HTTP fixture. Focused
-service tests verify repository-error translation; API regressions preserve
+service tests verify repository-error translation and workflow decisions; API regressions preserve
 omitted/null/empty PATCH semantics and the existing response fields.
+
+Service workflow tests use private consumer-owned repository interfaces and
+handwritten callback substitutes. An unconfigured method call fails the test;
+substitutes supply outcomes without simulating SQL or transactions. These tests
+run with `go test ./...` without database configuration or Docker. Auth tests use
+a fixed per-instance clock and real password/token helpers, checking early exits,
+wrapped-error translation, persistence failures, normalized inputs, metadata,
+raw-token/hash correspondence, and repository-returned expiration caps. Platform
+tests cover ownership checks, creation conflicts, normalized inputs, partial-update
+field presence, and read/update errors. Existing PostgreSQL tests remain responsible
+for constraints, atomicity, locking and concurrency; workflow substitutes do not
+establish those guarantees.
 
 Registration regressions install test-only failure triggers in each fixture's
 isolated database. Failures at password-provider, session, access-token and

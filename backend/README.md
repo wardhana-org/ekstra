@@ -104,6 +104,24 @@ registration additionally accepts username. Refresh and logout remain
 cookie-based and do not require JSON. Platform updates retain their existing
 omitted/null/empty field semantics and endpoint-specific validation.
 
+## Service dependencies
+
+`AuthService` consumes private `userRepository` and `sessionRepository` interfaces;
+`PlatformService` consumes `platformRepository`. Each contract lives alongside
+its consuming service and contains only the operations it uses. Constructors
+accept interface values; existing startup wiring supplies the same concrete
+PostgreSQL repository pointers. Compile-time assertions check compatibility.
+
+Service tests provide callback-based substitutes to exercise workflow decisions
+without PostgreSQL. AuthService's private time function defaults to `time.Now`;
+tests replace it per instance for deterministic UTC timestamps. Hashing and token
+generation use the real helpers. Repository input/result types and error contracts
+remain shared, and SQL transactions stay in the concrete repositories.
+
+Grow interfaces when the consumer needs another operation. Split them when
+consumers develop different responsibilities, rather than mirroring every method
+added to a concrete repository or introducing a universal repository interface.
+
 ## Request diagnostics
 
 The API writes request diagnostics as JSON to standard error using `log/slog`.

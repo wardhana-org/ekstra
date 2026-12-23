@@ -3,10 +3,10 @@ type: process
 title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-19
 verified_commit: d2feaa3538e6a13ab7ab3ada26cac2ca62f724f7
-sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/repository/auth_refresh_policy.go","backend/internal/repository/auth_refresh_policy_test.go"]
+sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/repository/auth_refresh_policy.go","backend/internal/repository/auth_refresh_policy_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/auth_service.go","backend/internal/services/auth_workflow_test.go","backend/internal/services/auth_token_workflow_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/authentication.md"]
 ---
@@ -16,8 +16,8 @@ produces: ["../objects/authentication.md"]
 The browser obtains a database-backed session and recovers expired access through
 a separate refresh action.
 
-Claims were rechecked on 2026-12-19 against the refresh-policy source commit
-recorded above.
+Service-interface and workflow-test claims were reviewed against the working
+source. Source-commit verification is pending until these changes are committed.
 
 ## Input → Movement → Output
 
@@ -43,6 +43,9 @@ rotation and service failures need distinct handling to preserve valid cookies.
    It shares session insertion with [atomic registration](../objects/authentication.md)
    while leaving the existing account intact if login's session creation fails.
    Next.js [applies those cookies](../../../frontend/features/auth/api.ts#L15).
+   [Service workflow tests](../../../backend/internal/services/auth_workflow_test.go#L144)
+   substitute repository interfaces to check failures and prevent unwanted session
+   creation. Production still uses the concrete repositories and existing transactions.
    Login accepts only email and password in its JSON object; malformed, extra-field
    and oversized requests stop before credential lookup or session creation.
    The new-registration username limit does not restrict login or access for
@@ -53,7 +56,7 @@ rotation and service failures need distinct handling to preserve valid cookies.
 4. [Refresh action](../../../frontend/features/auth/actions.ts#L54) invokes
    [Go refresh](../../../backend/internal/handlers/web_auth_handler.go#L197).
    After the same request-source check, Go calls the
-   [token service](../../../backend/internal/services/auth_token_service.go#L50),
+   [token service](../../../backend/internal/services/auth_token_service.go#L49),
    which runs [transactional rotation](../../../backend/internal/repository/auth_token_lifecycle_repository.go#L28).
    A delayed ancestor-token retry can still receive `409` after its replacement
    rotates normally again, provided the ancestor's original five-second grace

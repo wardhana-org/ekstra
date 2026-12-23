@@ -50,7 +50,7 @@ func (s *AuthService) Register(ctx context.Context, input RegisterInput) (*AuthS
 		return nil, err
 	}
 
-	prepared, err := prepareUserSession(userSessionInput{
+	prepared, err := s.prepareUserSession(userSessionInput{
 		ClientType: input.ClientType,
 		DeviceName: input.DeviceName,
 		UserAgent:  input.UserAgent,

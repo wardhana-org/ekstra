@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/wardhana-org/ekstra/backend/internal/auth"
 	"github.com/wardhana-org/ekstra/backend/internal/models"
@@ -17,7 +16,7 @@ func (s *AuthService) AuthenticateAccessToken(ctx context.Context, rawToken stri
 		return nil, ErrUnauthenticated
 	}
 
-	user, err := s.sessions.FindUserByAccessTokenHash(ctx, auth.HashToken(rawToken), time.Now().UTC())
+	user, err := s.sessions.FindUserByAccessTokenHash(ctx, auth.HashToken(rawToken), s.now().UTC())
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrUnauthenticated
@@ -35,7 +34,7 @@ func (s *AuthService) Logout(ctx context.Context, rawRefreshToken string) error 
 		return nil
 	}
 
-	err := s.sessions.RevokeSessionByRefreshTokenHash(ctx, auth.HashToken(rawRefreshToken), time.Now().UTC())
+	err := s.sessions.RevokeSessionByRefreshTokenHash(ctx, auth.HashToken(rawRefreshToken), s.now().UTC())
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil
@@ -63,7 +62,7 @@ func (s *AuthService) Refresh(ctx context.Context, input RefreshInput) (*Refresh
 		return nil, err
 	}
 
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	accessTokenExpiresAt := now.Add(accessTokenTTL)
 	refreshTokenExpiresAt := now.Add(refreshTokenTTL)
 

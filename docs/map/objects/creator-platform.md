@@ -4,11 +4,11 @@ title: Creator platform
 description: Owner-managed creator identity, profile and public visibility.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
 entity: backend/internal/models/platform_model.go
-sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
+sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/platform_service.go","backend/internal/services/platform_workflow_test.go"]
 ---
 
 # Creator platform
@@ -18,14 +18,21 @@ anonymous response shape.
 
 ## Why this shape
 
-Claims were rechecked on 2026-12-18 against the strict-JSON source commit
-recorded above.
+Service-interface and workflow-test claims were reviewed against the working
+source. Source-commit verification is pending until these changes are committed.
 
 Ownership comes from authenticated user state. Database uniqueness enforces one
 platform per user even under concurrent creation; public responses expose a
 deliberate subset instead of leaking the owner-management record.
 
 ## Shape
+
+- [PlatformService](../../../backend/internal/services/platform_service.go#L10)
+  consumes a private four-operation `platformRepository` interface. Production
+  still supplies the existing SQL repository; callback substitutes test application
+  decisions without PostgreSQL. [Workflow tests](../../../backend/internal/services/platform_workflow_test.go#L13)
+  cover early exits, conflicts, normalization, partial updates and read/update
+  failures. Database constraints and concurrency remain integration-test concerns.
 
 - [Platform types](../../../backend/internal/models/platform_model.go#L5) separate
   public fields from ownership, visibility, status and timestamps.

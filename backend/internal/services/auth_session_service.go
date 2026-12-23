@@ -11,7 +11,7 @@ import (
 )
 
 func (s *AuthService) createUserSession(ctx context.Context, input userSessionInput) (*AuthSessionResult, error) {
-	prepared, err := prepareUserSession(input)
+	prepared, err := s.prepareUserSession(input)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ type preparedUserSession struct {
 }
 
 // prepareUserSession generates secrets before either workflow opens a transaction.
-func prepareUserSession(input userSessionInput) (*preparedUserSession, error) {
+func (s *AuthService) prepareUserSession(input userSessionInput) (*preparedUserSession, error) {
 	accessToken, err := auth.GenerateRawToken()
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func prepareUserSession(input userSessionInput) (*preparedUserSession, error) {
 		return nil, err
 	}
 
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	absoluteSessionExpiresAt := now.Add(absoluteSessionTTL)
 	accessTokenExpiresAt := minTime(now.Add(accessTokenTTL), absoluteSessionExpiresAt)
 	refreshTokenExpiresAt := minTime(now.Add(refreshTokenTTL), absoluteSessionExpiresAt)
