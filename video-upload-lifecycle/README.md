@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four review resolutions are incorporated into the proposed architecture and summarized below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and the later initialization-fencing update are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
 
 ## Lifecycle overview
 
@@ -61,8 +61,8 @@ flowchart TB
 ## How to read the background processes
 
 - **I** reads status independently while F, G, and H run. Polling does not dispatch jobs, advance workers, or publish content. It stops at `READY` or `FAILED`.
-- **K** scans expired initialization attempts from A and stale `COMPLETING` sessions from E. It can recover known uploads or already completed objects. It reclaims expired completion leases, resumes saved manifests, rechecks storage races, and flags persistent uncertainty for operator review.
-- **L** scans expired worker leases from G/H, abandoned output prefixes from H, and typed cleanup work from initialization, cancellation, expiration, and failed originals. Recovery checks the same attempt limit as workers. It also covers storage lifecycle housekeeping, outbox archiving, and operator-review reporting.
+- **K** selects current initialization attempts from A with expired or released leases, then conditionally claims each before storage inspection. It also scans stale `COMPLETING` sessions from E, reclaims expired completion leases, resumes saved manifests, rechecks storage races, and flags persistent uncertainty for operator review.
+- **L** scans expired worker leases from G/H, abandoned output prefixes from H, and typed cleanup work from initialization, cancellation, expiration, and failed originals. It discovers orphaned multipart uploads for abandoned initialization attempts under separate ownership, without resetting a newer session attempt. Worker recovery checks the same attempt limit as workers. L also covers storage lifecycle housekeeping, outbox archiving, and operator-review reporting.
 - **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job.
 
 The chart shows successful handoffs and selected alternate routes. Authentication failures, rejected claims, duplicate deliveries, permanent processing failures, uncertain storage results, and database failures are expanded in the process pages. For example, C can reject a mismatched file, D rejects cancellation once completion has started, and J can reject publication without publishing anything.
@@ -88,13 +88,53 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 
 - **Upload ID** in API paths identifies the application upload session. **S3 UploadId** identifies one exact multipart upload in storage.
 - **FOUND / VERIFIED_EXISTS** means the storage target was positively observed. **CONFIRMED_NOT_FOUND** means definitive absence. **UNKNOWN** means an inconclusive result and never authorizes deletion by itself.
-- **Lease** means temporary ownership of work. A **fenced write** checks the current attempt ID and lease version so an old worker cannot overwrite newer state.
+- **Lease** means temporary ownership of work. A **fenced write** checks current identity, version, owner, unexpired lease using database time, and eligible state, so an old owner cannot overwrite newer state. Candidate selection alone grants no ownership.
 - **ACK** acknowledges a RabbitMQ delivery. **NACK** is a negative publisher confirmation. The outbox makes database changes and the intent to publish a message durable together.
 - Multipart ETags are opaque identifiers. The worker computes the canonical full-object SHA-256; ffprobe separately checks media structure. A resume fingerprint only catches accidental file mismatches.
 - Completion recovery uses an immutable manifest per version and fenced ownership. Lease expiry does not cancel a storage request already issued. Internal operator review preserves COMPLETING and objects; it adds no public route or status field.
 - Cleanup intents carry their operation and exact target, are saved before destructive storage work, and remain pending after an unknown result.
 - Private storage, access checks, idempotency, and guarded state transitions still apply when a diagram calls another subprocess. Each subprocess has only the participants it needs.
 - Poster and thumbnail generation in H describes processing artifacts; it does not require multiple post-level thumbnails. The post-level thumbnail limit is a separate content rule.
+
+## Initialization ownership and history
+
+This is the logical persistence contract for A, K1/K2 and initialization cleanup in L3. It describes proposed records and invariants; it does not add a migration or require these exact SQL names. Use the existing upload session as the parent and preserve separate initialization-attempt history.
+
+| Record | Required information and invariant |
+| --- | --- |
+| Parent upload session | Current initialization attempt ID, monotonic initialization version, owner, lease expiry and lifecycle state. The idempotency key and request hash identify one reservation. |
+| Initialization attempt | Immutable attempt ID, parent ID, provider, bucket and attempt-specific object key; canonical UploadId when durably saved; exact late observations; irreversible abandonment marker and unresolved-create/discovery status. Retain history when a retry starts. |
+| Historical discovery | Attempt identity, discovery version, owner, expiry, next check and outcome. Its lease is independent of the parent's initialization lease. |
+| Cleanup intent | Operation, exact storage target, historical attempt identity, cleanup version, owner, expiry and retry outcome. Deduplicate exact targets; claiming an intent does not grant authority over the parent. |
+
+An **initialization fence** requires the expected current attempt ID, initialization version, owner, an unexpired lease checked using database time, and parent state `INITIALIZING` or `INITIALIZING_RETRYABLE`. Check these conditions in the same transaction as each initialization state change, identity save, retry marker, lease renewal/release, or promotion to `UPLOADING`. Saving the canonical UploadId and promotion are atomic. A zero-row update is a lost claim, never permission to retry an unguarded update. A terminal transition invalidates further initialization writes.
+
+A creator retry atomically checks eligibility, abandons old attempt A, inserts new attempt B with a new key, switches the parent pointer, increments the version and assigns B's lease. New reservations perform the same operation without a prior attempt. K instead claims the expected current attempt by checking eligible state and an expired/released lease, then increments the version and assigns a recovery owner. Retry and recovery claims serialize on the same parent: only the winning transaction owns the resulting version. No database transaction stays open during storage calls.
+
+An initializer that loses ownership can still append its exact late UploadId to A's history. That observation cannot overwrite the canonical identity, promote the parent or reset B. Conflicting canonical observations require reconciliation. No abort is permitted merely because the initializer lost its lease: another owner may be recovering that same attempt. Abort requires confirmed irreversible abandonment, a durable exact-target intent and a valid cleanup claim. Once A is abandoned it cannot be revived, making its exact cleanup independent of B's state.
+
+An ambiguous database response requires a serialized reread on the primary that resolves the earlier transaction before concluding a save is absent. If exact identity was committed for the current usable attempt, return that session. If absence is confirmed and the initialization fence still holds, abandonment, the retryable parent transition and intent creation happen together. An unavailable database or unresolved ownership means preserve storage and return pending. Only a confirmed intent commit permits cleanup; later cleanup updates its own records and never resets the parent.
+
+Historical discovery lists all multipart pages for A's exact key and incorporates exact late UploadIds. A momentary absence does not settle an older in-flight create call. Preserve discovery until terminal evidence or a documented provider/lifecycle guarantee resolves it; retain bounded-backoff retries and the storage lifecycle safety net. Implementation must select that guarantee and timing before it can mark uncertain discovery complete.
+
+### Required race scenarios
+
+These are implementation acceptance scenarios, not claims that runtime tests already exist.
+
+| Interleaving | Required result |
+| --- | --- |
+| A's CreateMultipartUpload returns after retry B commits | A's parent save fails its fence. Preserve A's exact UploadId; cleanup A only after confirmed abandonment. B is unchanged. |
+| K selects A, then the creator starts B before K claims | K's expected-attempt claim fails. It performs no storage work based on that selection. |
+| Two K workers select the same expired attempt | Only one obtains the next ownership version. The loser skips; old-version writes fail. |
+| K's lease expires while it inspects storage; another owner claims | K cannot promote, mark retryable, release the newer lease or authorize abandonment. Renew conditionally before expiry or stop and reread. |
+| Identity-save acknowledgment is lost, including a still-running save | Resolve the transaction on the primary. A committed current UPLOADING identity is returned; unconfirmed absence never authorizes abort. |
+| A cleanup/discovery job runs while B initializes or uploads | Only A's irreversibly abandoned exact targets and historical records change. Completing cleanup never marks B retryable or clears B's work. |
+
+## Later audit: initialization fencing
+
+Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
+
+The other seven findings remain open: worker operational-failure paths, explicit broker redelivery actions, abandoned-output cleanup versus in-flight writes, reopening completion with an unresolved earlier call, media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. The four resolutions below refer to an earlier review; they do not close those later findings.
 
 ## Review concerns and resolutions
 

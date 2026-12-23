@@ -77,7 +77,7 @@ const handoffTexts = new Set([
 ]);
 const groupedSteps = new Map();
 let previousMessage = null;
-const escape = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/&lt;br\s*\/?&gt;/g, '<br/>');
+const escape = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/&lt;br\s*\/?&gt;/g, '<br>');
 const port = (id, label) => ({ id, label });
 function node(group, id, label, style = 'action', shape = 'box') {
   const safe = escape(label);
@@ -257,7 +257,7 @@ for (const [key, definitions] of groups) {
   const enriched = definitions.map(definition => {
     const id = definition.match(/^(\w+)[\[{(]/)?.[1];
     const result = inlineNotes.has(id)
-      ? definition.replace(/"\]$/, `<br/>${inlineNotes.get(id).map(escape).join('<br/>')}"\]`)
+      ? definition.replace(/"\]$/, `<br>${inlineNotes.get(id).map(escape).join('<br>')}"\]`)
       : definition;
     renderedDefinitions.set(id, result);
     return result;
@@ -277,9 +277,9 @@ One Mermaid flowchart contains every message, note, branch, loop, optional path,
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four reviewed gaps are resolved in the proposed architecture: saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). A later audit also adds [initialization fencing](README.md#initialization-ownership-and-history); its other seven findings remain open. This documents intended behavior; the upload pipeline is not implemented yet.
 
-This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Source node IDs use source line numbers, and the coverage check verifies the conversion against the sequence diagram rather than against summaries.
+This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
 \`\`\`mermaid
 ---
@@ -296,7 +296,14 @@ flowchart TB
     classDef c fill:#f0edf8,stroke:#7a6b9a,color:#32294b;
     classDef p fill:#e5f7f7,stroke:#367f7f,color:#174040;
 `;
-const diagram = `${blocks.join('\n')}\n${edges.join('\n')}`.replace(/\bsection_([A-L])\b/g, 'p$1').replace(/\bs(\d+)_done\b/g, 'l$1');
+// Compact identifiers keep the complete chart under the default text-size limit.
+// Replace tokens outside quoted labels only: source message text stays exact.
+if (metadata.size > 26 * 26) throw new Error('Compact node ID capacity exceeded.');
+const compactIDs = new Map([...metadata.keys()].map((id, index) => [id,
+  String.fromCharCode(97 + Math.floor(index / 26)) + String.fromCharCode(97 + index % 26),
+]));
+const diagram = `${blocks.join('\n')}\n${edges.join('\n')}`.replace(/"[^"]*"|\b[A-Za-z_]\w*\b/g,
+  token => token.startsWith('"') ? token : compactIDs.get(token) ?? token);
 const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
 for (const record of records.filter(value => value.type !== 'end')) {
   if (!markdown.includes(escape(record.text))) throw new Error(`Source content not present in flowchart: L${record.line}`);
@@ -310,6 +317,10 @@ for (const { from, to } of edgeTargets) {
 }
 const mermaidText = markdown.match(/```mermaid\n([\s\S]*?)```/)[1];
 if (edges.length >= 500 || mermaidText.length >= 50000) throw new Error(`Full diagram exceeds standard Mermaid size limits: ${edges.length} edges, ${mermaidText.length} characters.`);
+const nodeSourceMap = [...compactIDs].map(([original, compact]) => {
+  const sourceLines = [...sourceNodes].filter(([, id]) => id === original).map(([line]) => `L${line}`);
+  return `| ${compact} | ${sourceLines.join(', ') || 'Synthetic control, trigger, or scope node'} |`;
+}).join('\n');
 const coverage = `# Master flowchart source coverage
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
@@ -324,9 +335,17 @@ ${report}
 
 Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. **${groupedSteps.size} ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source now includes the four [review resolutions](README.md#review-concerns-and-resolutions).
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions) and the later [initialization-fencing contract](README.md#initialization-ownership-and-history). The other seven findings from that later audit remain open.
 
 Verify with \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check\`.
+
+## Compact node source map
+
+These identifiers are rendering details and may change after regeneration. Line numbers refer to VIDEO_UPLOAD_LIFECYCLE.md; several source actions can share one ordered node.
+
+| Chart node | Source lines or purpose |
+| --- | --- |
+${nodeSourceMap}
 `;
 for (const [name, content] of [['MASTER_FLOWCHART.md', markdown], ['MASTER_FLOWCHART_COVERAGE.md', coverage]]) {
   const filename = path.join(directory, name);

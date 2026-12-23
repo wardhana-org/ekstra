@@ -23,6 +23,9 @@ sequenceDiagram
     Note over A,D: Persist manifest per completion version: ordered part numbers, ETags, checksums,<br/>expected size and metadata, provider, bucket, key and exact S3 UploadId<br/>Retry uses saved manifest, missing parts may reopen UPLOADING with a new version
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
     Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent
+    Note over A,D: Parent: current init ID/version/owner/expiry<br/>History: immutable ID/provider/bucket/key; observed UploadIds
+    Note over A,D: Init fence: current ID/version/owner, DB-time valid lease, eligible state<br/>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br/>Abandonment is irreversible
+    Note over A,S: Selection is not ownership; no transaction spans storage calls<br/>History cannot promote/reset parent<br/>Init abort needs durable abandonment and exact-target intent
 
     Note over C,S: A. Initialize upload
 
@@ -42,7 +45,7 @@ sequenceDiagram
             A-->>C: 413 or 422
         else Request valid
             A->>A: Hash initialization request
-            A->>D: Reserve or load initialization
+            A->>D: Reserve/load initialization in guarded transaction
             Note right of D: Unique platform ID<br/>+ idempotency key<br/>+ request hash
 
             alt Same key used for different request
@@ -55,51 +58,59 @@ sequenceDiagram
                 D-->>A: Initialization already in progress
                 A-->>C: 202 Initialization pending
             else New or retryable initialization claimed
-                D-->>A: Media ID, upload ID,<br/>and initialization lease
+                D-->>A: Reserved media ID and upload ID,<br/>initialization transaction still open
                 A->>A: Generate unique initialization attempt ID
                 A->>A: Build attempt-specific private object key
                 Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
-                A->>D: Record attempt ID and object key under lease
-                D-->>A: Initialization attempt reserved
+                A->>D: Commit: abandon old ID, create ID/key,<br/>switch parent, increment version, assign lease
+                D-->>A: Committed attempt ID/key, init version, owner and expiry
                 Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
+                Note over A,D: Close transactions before replies/storage<br/>Unknown commit: reread; no storage without confirmed claim
 
                 A->>S: CreateMultipartUpload
                 Note right of A: Attempt-specific object key<br/>and configured checksum algorithm
 
                 alt S3 initialization fails or outcome is unknown
                     S-->>A: Retryable or ambiguous result
-                    A->>D: Preserve attempt for reconciliation<br/>mark INITIALIZING_RETRYABLE<br/>and release initialization lease
+                    A->>D: Preserve attempt; init-fenced INITIALIZING_RETRYABLE and lease release
                     A-->>C: Retry with the same idempotency key
                 else S3 initialization fails permanently
                     S-->>A: Non-retryable initialization error
-                    A->>D: Mark initialization FAILED
+                    A->>D: Init-fenced initialization FAILED
                     A-->>C: Terminal initialization failure
                 else S3 upload created
                     S-->>A: Exact S3 UploadId
 
-                    A->>D: Save exact attempt ID, object key,<br/>UploadId and mark UPLOADING
+                    A->>D: Atomically save exact attempt/UploadId and init-fenced UPLOADING
 
                     alt Database acknowledges update
                         D-->>A: Session UPLOADING
                         A-->>C: Upload ID, part size, expiry
+                    else Initialization save rejected by fencing
+                        A->>D: Save late UploadId in history<br/>If abandoned, save exact ABORT_MULTIPART intent
+                        Note over A,S: No abort of active attempts; no parent reset<br/>Unknown save: reconcile
+                        A-->>C: 202 Initialization pending
                     else Database response is absent or ambiguous
                         D-->>A: Commit outcome unknown
-                        A->>D: Reread reservation by upload ID<br/>and initialization attempt ID
+                        A->>D: Serialized primary reread: resolve prior save before abandonment
 
-                        alt PostgreSQL stores the exact UploadId
+                        alt Exact UploadId saved for current UPLOADING attempt
                             D-->>A: Session UPLOADING
                             A-->>C: Upload ID, part size, expiry
-                        else PostgreSQL confirms UploadId was not recorded
+                        else Obsolete attempt or another active owner
+                            A->>D: Save history; cleanup only if abandoned<br/>No parent overwrite/active-attempt abort
+                            A-->>C: 202 Initialization pending
+                        else UploadId absent; init fence permits abandonment
                             D-->>A: Attempt has no UploadId
-                            A->>D: Persist deduplicated ABORT_MULTIPART intent for this exact UploadId
+                            A->>D: Atomically abandon under init fence, set parent retryable,<br/>persist exact ABORT_MULTIPART intent
                             A->>S: Abort this exact UploadId
 
                             alt Abort is definitively confirmed
                                 S-->>A: Multipart upload absent
-                                A->>D: Mark INITIALIZING_RETRYABLE, finish cleanup intent<br/>and release lease
+                                A->>D: Finish confirmed cleanup intent; never reset parent
                             else Abort outcome is unknown
                                 S-->>A: Cleanup unresolved
-                                A->>D: Mark INITIALIZING_RETRYABLE<br/>with cleanup pending
+                                A->>D: Retain historical cleanup pending; never reset parent
                             end
 
                             A-->>C: Retry with the same idempotency key
@@ -605,17 +616,23 @@ sequenceDiagram
 
     Note over A,S: K. Scheduled upload reconciliation — independent workflow
 
-    A->>D: Find initialization reservations<br/>whose leases have expired
-    D-->>A: Expired initialization attempts only
-    Note over A,D: Active initialization leases<br/>are never cleanup candidates
+    A->>D: Select current INITIALIZING/INITIALIZING_RETRYABLE IDs<br/>with expired/released leases; not ownership
+    D-->>A: Candidate upload IDs and expected attempt identities
+    Note over A,D: Exclude active leases and UPLOADING/later states<br/>Abandoned history uses L discovery, never parent recovery
 
     loop Each expired initialization attempt
+        A->>D: Claim expected current eligible ID: DB-time expired/released lease<br/>Increment version; assign owner/expiry
+        D-->>A: Confirmed claim and exact attempt, or rejected/unknown
+        alt Claim rejected or outcome unknown
+            A->>A: Skip; reread unknown claims before work
+        else Recovery claim confirmed
         alt Database stores an exact UploadId
             A->>S: Inspect exact UploadId
             S-->>A: VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
 
             alt VERIFIED_EXISTS
                 A->>D: Recover session and mark UPLOADING
+                Note over A,D: Init-fenced; rejected/unknown writes require reread
             else CONFIRMED_NOT_FOUND
                 A->>D: Mark INITIALIZING_RETRYABLE
             else UNKNOWN
@@ -623,7 +640,7 @@ sequenceDiagram
                 A->>D: Retain for reconciliation retry
             end
         else Database has no UploadId
-            A->>S: List multipart sessions for the<br/>attempt-specific object key
+            A->>S: List all multipart pages for the<br/>exact attempt-specific object key
             S-->>A: VERIFIED_EXISTS list,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
 
             alt CONFIRMED_NOT_FOUND
@@ -633,19 +650,25 @@ sequenceDiagram
                 A->>D: Retain for reconciliation retry
             else VERIFIED_EXISTS with orphan UploadIds
                 Note over A,S: Never choose one and associate it<br/>using the object key alone
-
+                A->>D: Under init fence recheck UploadId absent; atomically abandon,<br/>set parent retryable and save exact orphan abort intents
+                alt Abandonment and cleanup intents confirmed
                 loop Each unassociated UploadId
-                    A->>D: Persist deduplicated ABORT_MULTIPART intent for exact orphan
+                    A->>D: Claim exact orphan cleanup intent and reconfirm abandoned eligibility
                     A->>S: Abort exact orphaned UploadId
                     S-->>A: Abort response
                     A->>S: Inspect that exact UploadId
                     S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
                 end
 
-                A->>D: Mark INITIALIZING_RETRYABLE<br/>and retain cleanup pending as needed
+                A->>D: Finish/retain intents under cleanup lease; never reset parent
+                else Guard rejected or database outcome unknown
+                    A->>A: No abort; reread claim, identity and intent
+                end
             end
         end
+        end
     end
+    Note over A,D: K1/K2 parent writes and lease release require init fence<br/>Storage observations alone authorize neither state changes nor aborts
 
     A->>D: Find stale COMPLETING sessions and review-flagged sessions due for read-only checks
     D-->>A: Completion candidates
@@ -798,6 +821,11 @@ sequenceDiagram
             end
         end
     end
+
+    A->>D: Confirm separate abandoned-ID discovery lease before storage work
+    A->>S: List all multipart pages for exact abandoned keys; include late UploadIds
+    S-->>A: Exact orphan UploadIds, confirmed absence, or UNKNOWN
+    A->>D: Discovery-fenced: confirm abandonment, save exact abort intents<br/>No parent reset; retain while old creates may finish
 
     S->>S: Lifecycle rule aborts old incomplete multipart uploads
     Note over S: Final safety net for orphaned<br/>multipart uploads

@@ -2,34 +2,51 @@
 
 [Index](README.md) · Watches: [A](a-initialize-upload.md), [E](e-complete-upload.md)
 
-**Trigger:** Scheduled recovery. K1 and K2 inspect expired initialization leases; K3 inspects stale COMPLETING sessions and review-flagged sessions due for read-only checks. Active initialization leases are never cleanup candidates.
+**Trigger:** Scheduled recovery. K1 and K2 recover the current initialization attempt; K3 inspects stale COMPLETING sessions and review-flagged sessions due for read-only checks. This is proposed behavior. Abandoned historical attempts use [L3 discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads), not current-session recovery.
+
+### Claim before initialization recovery
+
+```mermaid
+flowchart TD
+    Find["Select current INITIALIZING or INITIALIZING_RETRYABLE attempts<br/>with expired or released leases"] --> Claim["Atomically claim expected current attempt in eligible parent state<br/>Require expired or released lease using database time<br/>Increment init version; assign owner and expiry"]
+    Claim --> Result{"Claim commit confirmed?"}
+    Result -->|No or unknown| Skip["Skip storage work; reread unknown claims"]
+    Result -->|Yes| Known{"Exact S3 UploadId stored?"}
+    Known -->|Yes| K1["Continue K1 with claim and exact identity"]
+    Known -->|No| K2["Continue K2 with claim and exact key"]
+```
+
+Selection is only a hint. A creator retry can replace the selected attempt before the claim, or another reconciler can claim it first. Only one conditional transaction can acquire the current ownership version. Exclude active leases and UPLOADING or later states. If a lease expires during inspection, renew under the same fence or stop; a storage result does not extend ownership.
+
+Every K1/K2 parent update, retry marker and lease release requires the [initialization fence](README.md#initialization-ownership-and-history). Zero affected rows means ownership was lost; an unknown commit requires a serialized primary reread before acting. Never fall back to an update by upload ID alone.
 
 ## K1. Recover initialization with a known S3 UploadId
 
 ```mermaid
 flowchart TD
-    Find["Find initialization reservations whose leases expired"] --> Known{"Exact S3 UploadId stored?"}
-    Known -->|No| Other["Continue K2"]
-    Known -->|Yes| Inspect["Inspect exact UploadId"]
+    Claim["Confirmed initialization claim with exact stored identity"] --> Inspect["Inspect exact UploadId"]
     Inspect --> Result{"Storage result?"}
-    Result -->|Exists| Recover["Recover session as UPLOADING"]
-    Result -->|Definitively absent| Retry["Mark INITIALIZING_RETRYABLE"]
-    Result -->|Unknown| Preserve["Preserve state; do not abort; retry later"]
+    Result -->|Exists| Recover["Init-fenced recovery to UPLOADING<br/>Confirm commit before treating session as usable"]
+    Result -->|Definitively absent| Retry["Init-fenced INITIALIZING_RETRYABLE and lease release"]
+    Result -->|Unknown| Preserve["Preserve state; do not abort<br/>Init-fenced retry scheduling and lease release"]
 ```
 
 ## K2. Reconcile initialization without a known UploadId
 
 ```mermaid
 flowchart TD
-    List["List multipart sessions for attempt-specific key"] --> Result{"Storage result?"}
-    Result -->|Absent| Retry["Mark INITIALIZING_RETRYABLE"]
-    Result -->|Unknown| Preserve["Preserve state; do not delete; retry later"]
-    Result -->|Orphan UploadIds found| Intent["For each exact orphan: persist deduplicated ABORT_MULTIPART intent"]
-    Intent --> Abort["Abort and inspect that exact UploadId"]
-    Abort --> Record["Mark INITIALIZING_RETRYABLE<br/>Finish intent only after confirmed absence<br/>L3 retries unresolved orphan cleanup"]
+    Claim["Confirmed initialization claim; no stored UploadId"] --> List["List all multipart pages; filter exact attempt-specific key"]
+    List --> Result{"Storage result?"}
+    Result -->|Absent| Retry["Init-fenced INITIALIZING_RETRYABLE and lease release<br/>Preserve history for late create results"]
+    Result -->|Unknown| Preserve["Preserve state; do not delete<br/>Init-fenced retry scheduling and lease release"]
+    Result -->|Orphan UploadIds found| Intent["Under init fence, recheck canonical UploadId still absent<br/>Atomically abandon attempt, set parent retryable<br/>and persist deduplicated exact ABORT_MULTIPART intents"]
+    Intent --> Confirm{"Abandonment and intents commit confirmed?"}
+    Confirm -->|No or unknown| Stop["No abort; reread claim, identity and intent"]
+    Confirm -->|Yes| Abort["For each intent: claim cleanup lease, confirm abandonment<br/>Abort and inspect exact UploadId"]
+    Abort --> Record["Finish intent only after confirmed absence<br/>Retain unresolved intents for L3 under cleanup lease<br/>Never reset parent after cleanup"]
 ```
 
-Never choose an UploadId and associate it using the object key alone. Durable cleanup intents survive a failed abort, an unknown storage response, or a process crash.
+Never choose an UploadId and associate it using the object key alone. A late initializer observation must not overwrite a canonical identity; the transaction must serialize with identity saves and recheck absence before abandonment. Durable cleanup intents survive a failed abort, an unknown storage response, or a process crash. Once abandonment is confirmed, exact cleanup can continue independently of retry B; it cannot update B's parent state. A momentarily empty listing does not prove an older CreateMultipartUpload call cannot finish later: retain abandoned-attempt discovery in L3.
 
 ## K3. Reconcile stale completion
 
