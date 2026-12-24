@@ -34,15 +34,31 @@ An unknown recovery commit is reread before another retry event is created. If i
 
 ```mermaid
 flowchart TD
-    Find["Find fenced abandoned prefixes that are not active media outputs"] --> Intent["Persist deduplicated DELETE_ATTEMPT_PREFIX intent"]
-    Intent --> Claim["Claim intent and reconfirm abandoned eligibility"]
-    Claim --> Guard{"Lease and abandoned eligibility confirmed?"}
-    Guard -->|Yes| Delete["Delete only the exact attempt prefix and inspect it"]
+    Find["Find exact irreversibly abandoned, non-active prefixes"] --> Intent["Persist deduplicated DELETE_ATTEMPT_PREFIX intent<br/>Resolve eligibility on primary, serialized with finalization"]
+    Intent --> Claim["Claim cleanup lease/version; read any established closure/settlement proof"]
+    Claim --> Guard{"Lease, abandonment and absence of active references confirmed?"}
+    Guard -->|Yes| Delete["Sweep exact prefix across all pages and relevant versions/markers<br/>Inspect per-object results; verify full inventory"]
     Guard -->|No or unknown| Preserve["Retain intent; do not delete"]
-    Delete --> Result{"Storage result?"}
-    Result -->|Confirmed absent| Done["Finish prefix intent and record cleanup complete"]
-    Result -->|Still present or unknown| Pending["Retain intent for L3 with backoff"]
+    Delete --> Result{"Full prefix absence confirmed?"}
+    Result -->|No or unknown| Pending["Retain intent and history; periodic sweeps with backoff<br/>Flag prolonged uncertainty; never close on a retry cap"]
+    Result -->|Yes| Proof{"Writer closed, writes settled and scan started after confirmed proof?"}
+    Proof -->|No or unknown| Pending
+    Proof -->|Yes| Finish["Fenced completion transaction<br/>Recheck target, abandonment, active refs and scan proof revision"]
+    Finish --> Commit{"Completion commit confirmed?"}
+    Commit -->|Yes| Done["Finish prefix intent; apply existing aggregate cleanup rules"]
+    Commit -->|No or unknown| Resolve["Resolve on primary; no speculative completion<br/>Preserve committed outcome or retain pending work"]
+    Resolve --> Resolved{"Authoritative completion confirmed?"}
+    Resolved -->|Yes| Done
+    Resolved -->|No or unresolved| Pending
 ```
+
+The [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract) distinguishes an empty prefix from completed cleanup. Safe sweeps can remove visible objects while old writes remain unresolved, provided abandonment and non-active eligibility are confirmed. They cannot finish the intent until the actual writer's closure and all issued-write outcomes are proven, followed by a new complete empty-prefix inventory.
+
+Read durable evidence before beginning the final inventory and retain its revision with that scan. Proof arriving during or after an earlier scan requires a fresh scan. Worker lease expiry, cancellation, presumed crash, elapsed time, quiet periods and repeated empty listings never supply missing settlement evidence. An uncertain READY commit or active prefix reference prevents deletion entirely.
+
+Visit every page of the exact prefix, including versions and delete markers when bucket versioning is enabled or suspended; inspect per-object delete results. Access/retention failures, mixed deletion results, invalid responses and uncertain inventory remain pending until reconciled. Do not delete newer prefixes or unrelated retained media. Unknown cleanup commits are resolved before reporting completion; a stale cleanup owner cannot finish from its earlier scan.
+
+Retain the deduplicated intent, necessary history, last observation/error, next check and review state. Sweeps have bounded work and backoff, but unresolved cleanup has no automatic terminal retry cap or archival expiry. Operator review flags prolonged uncertainty while reconciliation continues. Missing proof may leave the intent pending indefinitely under the selected existing upload design.
 
 ## L3. Retry pending storage cleanup
 
@@ -53,17 +69,29 @@ flowchart TD
     Guard -->|Yes| Operation{"Operation?"}
     Operation -->|ABORT_MULTIPART| Abort["Abort exact provider, bucket, key and UploadId<br/>Inspect exact multipart upload"]
     Operation -->|DELETE_OBJECT| Object["Delete exact positively identified invalid object and version<br/>Inspect exact object or version"]
-    Operation -->|DELETE_ATTEMPT_PREFIX| Prefix["Delete fenced abandoned non-active prefix<br/>Inspect exact prefix"]
+    Operation -->|DELETE_ATTEMPT_PREFIX| Prefix["Use L2 exact-prefix sweep and full inventory<br/>Include relevant versions and delete markers"]
     Abort --> Result{"Storage result?"}
     Object --> Result
     Prefix --> Result
-    Result -->|Confirmed absent| Done["Finish intent under cleanup lease<br/>Clear cleanup_pending only after all target intents finish"]
+    Result -->|Confirmed absent| Kind{"Is this a prefix intent?"}
+    Kind -->|No| Done["Finish under cleanup fence<br/>Clear cleanup_pending only after all target intents finish"]
+    Kind -->|Yes| Proof{"Confirmed writer closure, settled writes and post-proof full empty scan?"}
+    Proof -->|Yes| Check["Recheck abandoned/non-active target and scan evidence revision<br/>Commit under current cleanup lease/version"]
+    Check --> Commit{"Completion commit confirmed?"}
+    Commit -->|Yes| Done
+    Commit -->|No or unknown| Resolve["Resolve on primary before reporting completion"]
+    Resolve --> Resolved{"Authoritative completion confirmed?"}
+    Resolved -->|Yes| Done
+    Resolved -->|No or unresolved| Retry
+    Proof -->|No or unknown| Retry
     Result -->|Still present or unknown| Retry["Retain intent, last outcome and bounded backoff"]
 ```
 
 Intents include initialization orphans, cancellation, expiration, failed originals, and abandoned processing outputs. Persist intent atomically with the associated state change **before** destructive storage operations. If the database commit response is lost, reread and confirm the intent before acting. Deduplicate by operation and exact target; persist provider, bucket and key/prefix plus UploadId, object version when applicable, or attempt identity.
 
-Cancellation becomes ABORTED and expiration becomes EXPIRED after confirmed cleanup. Invalid media remains FAILED while cleanup is pending or complete; cleanup never republishes it. An unknown result or timeout is never proof of deletion. This resolves concern 4.
+Every prefix retry uses L2's completion contract; this generic path cannot close a prefix intent merely because it currently appears empty. Missing or conflicting closure/settlement proof retains its durable schedule and history even after all currently visible objects are deleted. Resolve the final database outcome before marking it finished or clearing aggregates. The ABORT_MULTIPART and DELETE_OBJECT eligibility/absence rules remain unchanged.
+
+Cancellation becomes ABORTED and expiration becomes EXPIRED after confirmed cleanup. Invalid media remains FAILED while cleanup is pending or complete; cleanup never republishes it. An unknown result or timeout is never proof of deletion. This addresses earlier review concern 4; original audit finding 4 additionally requires the writer-settlement gate above.
 
 ### Discover abandoned initialization uploads
 
@@ -92,4 +120,4 @@ flowchart TD
     Schedule --> Review["Report dead-letter jobs and durable operator-review outcomes"]
 ```
 
-Storage lifecycle rules are a final safety net for incomplete multipart uploads, not deletion of completed original objects. Timing, backoff, attempt limits and reporting destinations remain deferred configuration.
+Storage lifecycle rules are a final safety net for incomplete multipart uploads. They do not delete completed original objects or completed processing outputs; prefix intents retain responsibility for abandoned outputs. Add no broad expiration rule that could remove active media. Timing, sweep budgets/backoff, prolonged-uncertainty thresholds and reporting destinations remain deferred configuration; none substitutes for missing writer-settlement proof.

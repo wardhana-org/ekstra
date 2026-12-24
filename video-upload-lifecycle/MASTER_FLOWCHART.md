@@ -6,7 +6,7 @@ One Mermaid flowchart contains every message, note, branch, loop, optional path,
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history) and combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy). Original findings 4–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), and finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract). Original findings 5–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
 
 This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
@@ -34,18 +34,18 @@ ae["Note (A/D): Persist cleanup intent atomically with the associated state chan
 af["Note (A/D): Parent: current init ID/version/owner/expiry<br>History: immutable ID/provider/bucket/key; observed UploadIds"]:::n
 ag["Note (A/D): Init fence: current ID/version/owner, DB-time valid lease, eligible state<br>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br>Abandonment is irreversible"]:::n
 ah["Note (A/S): Selection is not ownership; no transaction spans storage calls<br>History cannot promote/reset parent<br>Init abort needs durable abandonment and exact-target intent"]:::n
-ot(["Independent creator actions<br>Start, resume, cancel, complete, poll, or publish"]):::e
-ou(["Independent schedules<br>Outbox dispatch, upload reconciliation, processing recovery"]):::e
-ov["Creator uploads the original from web Creator Studio.<br>Browser transfers parts directly to private S3-compatible storage.<br>API owns authorization, upload state, jobs, and recovery.<br>Member entitlement checks and HLS playback are a separate lifecycle."]:::n
-ow["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = S3 Storage<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = FFmpeg Worker"]:::n
-ox["Multipart ETags are opaque identifiers.<br>Worker-calculated SHA-256 is canonical full-object integrity.<br>ffprobe validates media structure.<br>Lifecycle reaches publication; scheduled recovery is intended to cover incomplete states."]:::n
-oy["Status: Proposed architecture. This describes the intended end-to-end lifecycle and is not implemented yet."]:::n
-oz["the provider-supported multipart checksum algorithm and capabilities;"]:::n
-pa["the byte ranges and sample size used by the browser resume fingerprint;"]:::n
-pb["lease durations, renewal intervals and reconciliation windows based on measured processing times;"]:::n
-pc["one maximum total processing-attempt count and retry backoff policy;"]:::n
-pd["cleanup retry schedules and the internal operator-review reporting destination; and"]:::n
-pe["RabbitMQ exchange, queue, and routing-key names."]:::n
+ou(["Independent creator actions<br>Start, resume, cancel, complete, poll, or publish"]):::e
+ov(["Independent schedules<br>Outbox dispatch, upload reconciliation, processing recovery"]):::e
+ow["Creator uploads the original from web Creator Studio.<br>Browser transfers parts directly to private S3-compatible storage.<br>API owns authorization, upload state, jobs, and recovery.<br>Member entitlement checks and HLS playback are a separate lifecycle."]:::n
+ox["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = S3 Storage<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = FFmpeg Worker"]:::n
+oy["Multipart ETags are opaque identifiers.<br>Worker-calculated SHA-256 is canonical full-object integrity.<br>ffprobe validates media structure.<br>Lifecycle reaches publication; scheduled recovery is intended to cover incomplete states."]:::n
+oz["Status: Proposed architecture. This describes the intended end-to-end lifecycle and is not implemented yet."]:::n
+pa["the provider-supported multipart checksum algorithm and capabilities;"]:::n
+pb["the byte ranges and sample size used by the browser resume fingerprint;"]:::n
+pc["lease durations, renewal intervals and reconciliation windows based on measured processing times;"]:::n
+pd["one maximum total processing-attempt count and retry backoff policy;"]:::n
+pe["cleanup retry schedules and the internal operator-review reporting destination; and"]:::n
+pf["RabbitMQ exchange, queue, and routing-key names."]:::n
 end
 
 subgraph process_A["A. Initialize upload"]
@@ -254,7 +254,7 @@ end
 
 subgraph process_G["G. Deliver and claim processing job"]
 hm(["G. Deliver and claim processing job"]):::e
-hn["Q → W<br>Deliver processing message<br>Note (W/Q): One delivery coordinator settles once; renewal only signals cancellation<br>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets<br>Note (W/D): Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br>Only a successful new claim increments the shared G/H/L attempt count<br>Note (W/D): Required operations stop their stage on error and use H4; never run dependent steps<br>Progress is optional; checksum, metadata and terminal writes are required<br>Unknown commits: bounded serialized primary resolution before repeating writes<br>Note (W/Q): Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br>Channel loss requeues unacked deliveries; cancellation alone does not<br>W → D<br>Claim due job below shared attempt limit; create attempt atomically<br>D → W<br>Confirmed claim/state after bounded resolution, or unresolved"]
+hn["Q → W<br>Deliver processing message<br>Note (W/Q): One delivery coordinator settles once; renewal only signals cancellation<br>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets<br>Note (W/D): Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br>Only a successful new claim increments the shared G/H/L attempt count<br>Note (W/D): Required operations stop their stage on error and use H4; never run dependent steps<br>Progress/closure reporting optional; checksum/source metadata and terminal writes required<br>Unknown commits: bounded serialized primary resolution before repeating writes<br>Note (W/Q): Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br>Channel loss requeues unacked deliveries; cancellation alone does not<br>W → D<br>Claim due job below shared attempt limit; create attempt atomically<br>D → W<br>Confirmed claim/state after bounded resolution, or unresolved"]
 ho{"Outcome?"}:::d
 hp["W → W<br>Do not process; pause intake if DB unavailable<br>W → Q<br>basic.nack requeue=true multiple=false"]
 hq["W → Q<br>ACK duplicate delivery"]
@@ -318,7 +318,7 @@ js["D → W<br>Commit RETRYING, next-attempt time<br>and retry outbox event atom
 jt["D → W<br>FAILED with operational reason and operator review"]
 ju["D → W<br>Durable terminal, owner, due event or L1-recoverable expired attempt"]
 jv["W → W<br>Stop; preserve outputs; pause intake if DB unavailable"]
-jw["W → W<br>End processing context; stop local work and signal renewal to stop"]
+jw["W → W<br>End processing context; stop local work and signal renewal to stop<br>W → D<br>Best-effort attempt-only closure/settlement evidence; missing proof stays UNKNOWN"]
 jx["W → W<br>Coordinator settles once after local work and renewal stop"]
 jy{"Outcome?"}:::d
 jz["W → Q<br>ACK original or obsolete delivery"]
@@ -431,32 +431,33 @@ np{"Outcome?"}:::d
 nq["A → D<br>Fence expired attempt and create retry transaction<br>Note (D): Atomically mark RETRYING and create one due retry outbox event"]
 nr["A → D<br>Atomically mark FAILED and persist operator-review outcome<br>Create no retry event or attempt<br>Note (A/Q): Recovery owns no broker delivery and cannot reject one<br>Later duplicate deliveries observe FAILED and are acknowledged"]
 ns["A → A<br>Reread unknown commit; bounded backoff during outage; no uncommitted publication"]
-nt["A → D<br>Find abandoned attempt prefixes<br>D → A<br>Non-active attempt IDs<br>A → D<br>Persist deduplicated DELETE_ATTEMPT_PREFIX intents<br>only for fenced, abandoned, non-active outputs"]
-nu{"Loop: Each abandoned attempt"}:::d
-nv(["Loop finished"]):::c
-nw["A → D<br>Claim prefix cleanup intent and reconfirm fenced abandoned eligibility"]
-nx{"Outcome?"}:::d
-ny["A → S<br>Delete attempt-specific objects<br>S → A<br>Deletion response<br>A → S<br>Inspect exact attempt prefix<br>S → A<br>CONFIRMED_NOT_FOUND,<br>VERIFIED_EXISTS, or UNKNOWN"]
-nz{"Outcome?"}:::d
-oa["A → D<br>Record cleanup complete and finish prefix intent"]
-ob["A → D<br>Keep cleanup pending"]
-oc["A → D<br>Retain intent for reconciliation without deleting"]
-od["A → D<br>Claim due typed cleanup intents with a cleanup lease<br>Note (D): Includes cancellation, expiration, initialization orphans,<br>FAILED original deletions and abandoned output prefixes<br>D → A<br>Operation, exact target, cleanup identity and lease"]
-oe{"Loop: Each leased cleanup intent"}:::d
-of(["Loop finished"]):::c
-og["A → D<br>Reconfirm cleanup lease and target eligibility"]
-oh{"Outcome?"}:::d
-oi["A → D<br>Preserve intent for reconciliation, do not delete or abort"]
-oj{"Outcome?"}:::d
-ok["A → S<br>Abort exact provider, bucket, key and UploadId<br>A → S<br>Inspect that exact multipart UploadId"]
-ol["A → S<br>Delete exact positively identified invalid object and version<br>A → S<br>Inspect that exact object or version"]
-om["A → S<br>Delete only fenced abandoned attempt prefix<br>A → S<br>Inspect exact prefix"]
-on["S → A<br>CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN"]
-oo{"Outcome?"}:::d
-op["A → D<br>Finish intent using cleanup lease<br>Clear cleanup_pending only when all target intents finished<br>Note (D): Cancellation becomes ABORTED, expiration becomes EXPIRED<br>Invalid media stays FAILED, cleanup does not republish or recover it"]
-oq["A → D<br>Retain intent with bounded backoff and last outcome<br>Do not treat timeout or unknown result as deletion"]
-or["A → D<br>Confirm separate abandoned-ID discovery lease before storage work<br>A → S<br>List all multipart pages for exact abandoned keys; include late UploadIds<br>S → A<br>Exact orphan UploadIds, confirmed absence, or UNKNOWN<br>A → D<br>Discovery-fenced: confirm abandonment, save exact abort intents<br>No parent reset; retain while old creates may finish"]
-os["S → S<br>Lifecycle rule aborts old incomplete multipart uploads<br>Note (S): Final safety net for orphaned<br>multipart uploads<br>A → D<br>Archive old published outbox events<br>A → D<br>Report dead-letter jobs and durable operator-review outcomes<br>Note (A/S): Database state, S3 objects, processing attempts,<br>outbox events and RabbitMQ messages are reconciled idempotently"]
+nt["Note (A/S): Prefix sweeps may run while writes are unresolved; completion needs proof<br>Require abandoned/non-active target, closed writer, settled writes and a later full empty scan<br>Expiry/cancellation/timeout/quiet time cannot establish closure"]:::n
+nu["A → D<br>Find abandoned attempt prefixes<br>D → A<br>Non-active attempt IDs<br>A → D<br>Persist deduplicated DELETE_ATTEMPT_PREFIX intents<br>only for fenced, abandoned, non-active outputs"]
+nv{"Loop: Each abandoned attempt"}:::d
+nw(["Loop finished"]):::c
+nx["A → D<br>Claim prefix cleanup intent and reconfirm fenced abandoned eligibility"]
+ny{"Outcome?"}:::d
+nz["A → S<br>Delete exact prefix objects/versions; inspect each result<br>S → A<br>Deletion response<br>A → S<br>Inspect all prefix pages/versions; final scan must follow settlement proof<br>S → A<br>CONFIRMED_NOT_FOUND,<br>VERIFIED_EXISTS, or UNKNOWN"]
+oa{"Outcome?"}:::d
+ob["A → D<br>Fenced finish; recheck abandonment, active refs and scan proof"]
+oc["A → D<br>Retain intent; repeat sweeps with backoff; flag prolonged uncertainty"]
+od["A → D<br>Retain intent for reconciliation without deleting"]
+oe["A → D<br>Claim due typed cleanup intents with a cleanup lease<br>Note (D): Includes cancellation, expiration, initialization orphans,<br>FAILED original deletions and abandoned output prefixes<br>D → A<br>Operation, exact target, cleanup identity and lease"]
+of{"Loop: Each leased cleanup intent"}:::d
+og(["Loop finished"]):::c
+oh["A → D<br>Reconfirm cleanup lease and target eligibility"]
+oi{"Outcome?"}:::d
+oj["A → D<br>Preserve intent for reconciliation, do not delete or abort"]
+ok{"Outcome?"}:::d
+ol["A → S<br>Abort exact provider, bucket, key and UploadId<br>A → S<br>Inspect that exact multipart UploadId"]
+om["A → S<br>Delete exact positively identified invalid object and version<br>A → S<br>Inspect that exact object or version"]
+on["A → S<br>Delete only abandoned/non-active prefix objects/versions<br>A → S<br>Full prefix scan; require prior writer-settlement proof to finish"]
+oo["S → A<br>CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN"]
+op{"Outcome?"}:::d
+oq["A → D<br>Finish intent using cleanup lease<br>Clear cleanup_pending only when all target intents finished<br>Note (D): Cancellation becomes ABORTED, expiration becomes EXPIRED<br>Invalid media stays FAILED, cleanup does not republish or recover it"]
+or["A → D<br>Retain intent with bounded backoff and last outcome<br>Do not treat timeout or unknown result as deletion"]
+os["A → D<br>Confirm separate abandoned-ID discovery lease before storage work<br>A → S<br>List all multipart pages for exact abandoned keys; include late UploadIds<br>S → A<br>Exact orphan UploadIds, confirmed absence, or UNKNOWN<br>A → D<br>Discovery-fenced: confirm abandonment, save exact abort intents<br>No parent reset; retain while old creates may finish"]
+ot["S → S<br>Lifecycle rule aborts old incomplete multipart uploads<br>Note (S): Final safety net for orphaned<br>multipart uploads<br>A → D<br>Archive old published outbox events<br>A → D<br>Report dead-letter jobs and durable operator-review outcomes<br>Note (A/S): Database state, S3 objects, processing attempts,<br>outbox events and RabbitMQ messages are reconciled idempotently"]
 end
 
 aa-->ab
@@ -879,48 +880,49 @@ nr-->|"Recheck"|nm
 ns-->|"Recheck"|nm
 nn-->nt
 nt-->nu
-nu-->|"Finished"|nv
-nu-->|"Run / continue"|nw
-nw-->nx
-nx-->|"Prefix cleanup lease and abandoned eligibility confirmed"|ny
-ny-->nz
-nz-->|"CONFIRMED_NOT_FOUND"|oa
-nz-->|"VERIFIED_EXISTS or UNKNOWN"|ob
-nx-->|"Prefix lease lost or eligibility unknown"|oc
-oa-->|"Recheck"|nu
-ob-->|"Recheck"|nu
-oc-->|"Recheck"|nu
-nv-->od
-od-->oe
-oe-->|"Finished"|of
-oe-->|"Run / continue"|og
-og-->oh
-oh-->|"Target is active, ownership changed, or eligibility unknown"|oi
-oh-->|"Cleanup target eligible"|oj
-oj-->|"Operation is ABORT_MULTIPART"|ok
-oj-->|"Operation is DELETE_OBJECT"|ol
-oj-->|"Operation is DELETE_ATTEMPT_PREFIX"|om
-ok-->on
-ol-->on
-om-->on
+nu-->nv
+nv-->|"Finished"|nw
+nv-->|"Run / continue"|nx
+nx-->ny
+ny-->|"Prefix cleanup lease and abandoned eligibility confirmed"|nz
+nz-->oa
+oa-->|"Prefix absent in full post-settlement scan; closure proof confirmed"|ob
+oa-->|"Objects remain, storage UNKNOWN or writer settlement unproven"|oc
+ny-->|"Prefix lease lost or eligibility unknown"|od
+ob-->|"Recheck"|nv
+oc-->|"Recheck"|nv
+od-->|"Recheck"|nv
+nw-->oe
+oe-->of
+of-->|"Finished"|og
+of-->|"Run / continue"|oh
+oh-->oi
+oi-->|"Target is active, ownership changed, or eligibility unknown"|oj
+oi-->|"Cleanup target eligible"|ok
+ok-->|"Operation is ABORT_MULTIPART"|ol
+ok-->|"Operation is DELETE_OBJECT"|om
+ok-->|"Operation is DELETE_ATTEMPT_PREFIX"|on
+ol-->oo
+om-->oo
 on-->oo
-oo-->|"CONFIRMED_NOT_FOUND"|op
-oo-->|"VERIFIED_EXISTS or UNKNOWN"|oq
-oi-->|"Recheck"|oe
-op-->|"Recheck"|oe
-oq-->|"Recheck"|oe
-of-->or
-or-->os
-ot-. "New upload" .->ai
-ot-. "Interrupted upload selected" .->cq
-ot-. "Creator requests cancellation" .->dj
-ot-. "Creator submits completion" .->eo
-ot-. "Creator views media progress" .->kc
-ot-. "Creator requests publication" .->kk
-ou-. "Scheduled expiration" .->dj
-ou-. "Due work" .->gz
-ou-. "Due work" .->ku
-ou-. "Due work" .->nk
+oo-->op
+op-->|"CONFIRMED_NOT_FOUND and prefix post-settlement scan proven when applicable"|oq
+op-->|"Storage unresolved or prefix settlement proof missing"|or
+oj-->|"Recheck"|of
+oq-->|"Recheck"|of
+or-->|"Recheck"|of
+og-->os
+os-->ot
+ou-. "New upload" .->ai
+ou-. "Interrupted upload selected" .->cq
+ou-. "Creator requests cancellation" .->dj
+ou-. "Creator submits completion" .->eo
+ou-. "Creator views media progress" .->kc
+ou-. "Creator requests publication" .->kk
+ov-. "Scheduled expiration" .->dj
+ov-. "Due work" .->gz
+ov-. "Due work" .->ku
+ov-. "Due work" .->nk
 bh-. "New UPLOADING session" .->bx
 bn-. "New UPLOADING session" .->bx
 bb-. "Creator retries same key" .->ai

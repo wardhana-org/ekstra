@@ -37,7 +37,7 @@ flowchart TD
 
 Output prefix: `media/{mediaId}/attempts/{attemptId}/...`. Reconcile uncertain PUTs through the exact target and verification. A full verified inventory can establish success after an ambiguous upload response; an incomplete inventory enters H4. An invalid generated manifest is an output failure, not automatic evidence of invalid source media. Each local retry must retain the same intended content for its target.
 
-Attempt prefixes prevent overwriting another attempt's outputs. Cancellation stops new operations but cannot cancel every in-flight storage request. Output-cleanup races remain original audit finding 4; this update does not authorize deletion based only on a local failure or unknown finalization.
+Attempt prefixes prevent overwriting another attempt's outputs. Cancellation stops new operations but cannot cancel every in-flight storage request. The [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract) requires separate evidence that the writer is closed and issued writes have settled. A verified inventory can establish valid outputs for finalization without proving that every earlier concurrent PUT has finished; it does not establish cleanup settlement. No local failure or unknown finalization authorizes deleting an active or uncertain prefix.
 
 ## H3. Finalize the active media version
 
@@ -82,16 +82,30 @@ An authoritative reread can recover a required write and resume its dependent st
 
 Retry state, next-attempt time and outbox event commit together. No retry is scheduled after losing ownership. G1, H4 and L1 use the same total attempt limit; only successful claims increment it. Operational exhaustion is visible through operator review. Durable continuations include another valid owner, a due outbox event, or an expired PROCESSING attempt eligible for L1; an unclassified zero-row update or an unavailable database is insufficient.
 
+Output retirement must be confirmed and irreversible before L2/L3 delete a prefix, and it must serialize with READY finalization. Retain exact attempt history and the existing durable cleanup work; an ambiguous terminal transaction does not itself retire outputs. Later closure evidence changes only the historical attempt's proof, never job ownership or the newer attempt.
+
 ### Delivery coordinator
 
 ```mermaid
 flowchart TD
-    Stop["End attempt context; stop tools/local work/new storage operations<br/>Wait for renewal to stop; settle once on original channel/tag"] --> Outcome{"Confirmed disposition?"}
+    Stop["End attempt context; stop tools, write/retry admission and queued work"] --> Drain["Join write tasks and SDK retries within existing stop/handoff budget"]
+    Drain --> Proof{"Writer closed and every issued write conclusively settled?"}
+    Proof -->|Yes| Record["Best-effort append exact historical closure/settlement evidence<br/>No parent or ownership change"]
+    Proof -->|No or unknown| Unknown["Report only proven partial history; keep missing proof UNKNOWN<br/>Retain cleanup reconciliation responsibility"]
+    Record -->|Report succeeds, fails or remains unknown| Join["Wait for renewal to stop; coordinator settles once on original channel/tag"]
+    Unknown --> Join
+    Join --> Outcome{"Confirmed disposition?"}
     Outcome -->|READY, media FAILED, committed retry or durable duplicate/continuation| Ack["ACK original or obsolete delivery"]
     Outcome -->|Owned operational FAILED plus review committed| Reject["Reject without requeue<br/>Configured dead-letter route"]
     Outcome -->|Unresolved| Nack["basic.nack requeue=true multiple=false"]
 ```
 
 Renewal only signals cancellation. A concurrent cancellation does not overwrite a confirmed terminal outcome; the coordinator resolves state and chooses exactly one disposition. G1 retains its separate pre-claim exhaustion ACK after durable operator-review failure. L1 owns no delivery.
+
+The actual writer can report closure only after it permanently prevents further writes/retries, cancels queued work and joins all write tasks. Separately establish conclusive storage outcomes for every issued write, including SDK retries. A stopped goroutine, transport cancellation, timeout, lost response, empty inventory or presumed process death is not settlement evidence. A partial report can establish writer closure while leaving issued-write settlement unknown.
+
+Reports carry immutable provider/bucket/prefix/attempt identity, original writer identity/version and evidence provenance/revision. They are historical append-only observations; a late report may help cleanup of old attempt A while B runs, but cannot restore A or touch B. Another worker cannot claim that A's writer drained. Conflicting or unconfirmed evidence remains unresolved.
+
+This shutdown hook never waits beyond the existing bounded stop/handoff budget. If draining is incomplete or evidence persistence fails, retain UNKNOWN and let L2/L3 continue periodic sweeps. Reporting is optional for delivery settlement: it cannot block an ACK for already confirmed READY or change another confirmed disposition. Prefix cleanup still cannot finish without confirmed evidence and a fresh post-settlement empty scan. These rules address original finding 4 at the specification level.
 
 Individual NACKs hand off unresolved work on a healthy channel after bounded backoff/recovery. During sustained DB unavailability, pause subscriptions and resume after successful primary probes with backoff/jitter. Cancellation alone does not requeue in-flight deliveries. If the broker channel is lost or settlement is uncertain, discard/recover that channel, cancel its local attempts and rely on redelivery plus G1's durable checks. Do not ACK an unresolved job or reuse its delivery tag on a new channel.

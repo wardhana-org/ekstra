@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing and worker-recovery updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery and output-cleanup updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
 
 ## Lifecycle overview
 
@@ -214,11 +214,70 @@ This table defines future runtime acceptance scenarios. Actor names and timings 
 | Shared PostgreSQL outage | Pause affected intake; no claims or assumed renewals. Outstanding work stops by its safe deadline and is explicitly handed back. Probe with backoff/jitter; L1/outbox resume from durable state after recovery. |
 | Attempt limit reached through repeated operational interruptions | G/H/L apply the same total count; persist operational FAILED and review without another retry. Worker-owned exhaustion rejects after commit; G1/L1 retain their documented dispositions. |
 
-## Later audit: initialization and worker recovery
+## Abandoned output cleanup contract
+
+This contract addresses original finding **4** for `DELETE_ATTEMPT_PREFIX` in L2 and L3. It keeps the existing output uploads, credentials and attempt-specific prefixes. The cleanup intent may sweep abandoned objects while writes are unresolved, but an empty prefix alone never proves cleanup is complete. These are proposed persistence and worker requirements, not a new migration, public status or HTTP field.
+
+### Establish eligibility and writer settlement separately
+
+Deletion requires a confirmed, irreversibly abandoned attempt and an exact provider/bucket/prefix that is not referenced by active media. Serialize abandonment and eligibility checks with finalization on the primary. If a READY commit, active reference or ownership outcome is unknown, preserve the prefix; an old selection or a local error cannot authorize deletion. Once abandoned, the attempt cannot be revived or its prefix reused by a later attempt.
+
+Final completion also requires two independently established facts:
+
+1. **Writer closed:** the actual attempt writer has permanently disabled new write/retry admission, cancelled queued work and joined its write tasks, including SDK retries. No task may later issue another write for that attempt.
+2. **Issued writes settled:** every previously issued storage write has a conclusive storage outcome. A successful complete PUT or a definitive pre-acceptance rejection can establish an individual outcome; a lost response, transport cancellation or timeout cannot. Finding the intended bytes during reconciliation does not prove that every earlier concurrent PUT has finished.
+
+The writer may report closure during bounded shutdown after H succeeds or fails. Another worker or reconciler cannot infer it from lease expiry or a presumed process crash. A writer-closed report without settled-write evidence leaves settlement unknown. No fixed quiet period, elapsed SDK deadline, repeated empty scans, processing-attempt limit or broker disposition supplies the missing proof. This design introduces no unsupported provider-side completion deadline or attempt-scoped storage permissions.
+
+Reports are append-only historical evidence tied to the exact attempt and original writer identity/version. They may arrive after ownership changes but cannot change the parent job, current owner, active prefix or READY state. Missing, conflicting or unconfirmed evidence remains unresolved and requires reconciliation; a later worker cannot assert that an earlier writer drained.
+
+### Retain evidence and cleanup responsibility
+
+| Logical record | Required information |
+| --- | --- |
+| Attempt history | Exact immutable provider/bucket/prefix/attempt identity; confirmed abandonment; original writer identity; separate writer-closed and issued-write-settlement evidence with provenance/revision. Preserve unresolved operations and late reports. |
+| Prefix cleanup intent | Existing operation and exact target, cleanup lease/version, evidence revision used for a final scan, full scan outcome, last sweep/error, next check and operator-review state. Missing proof defaults to unresolved. |
+
+These are logical requirements rather than mandated SQL names. Existing cleanup-intent deduplication and persistence-before-deletion rules remain. Retain the intent and necessary attempt history until completion can be proven; unresolved records must not expire through archival or a retry cap.
+
+Closure reporting fits within the existing bounded stop/handoff budget. If tasks do not drain, storage outcomes stay ambiguous, or the evidence write cannot be confirmed, preserve that uncertainty for L2/L3. Do not wait indefinitely or change the existing ACK/NACK decision for the processing delivery. In particular, failure to save optional historical closure evidence cannot invalidate an already confirmed READY outcome; it only prevents proving later prefix cleanup complete.
+
+### Sweep repeatedly and finish only after a final scan
+
+An eligible cleanup owner can delete currently visible abandoned objects before writer settlement is known. Inspect per-object deletion results, retain failures and sweep again with capped backoff. Unknown eligibility stops deletion; unknown writer settlement permits an eligible sweep but prevents final completion. Neither path may touch a newer attempt or an active prefix.
+
+For final completion, read confirmed closure/settlement evidence on the primary **before starting** a fresh inventory. Enumerate the complete exact prefix across every page, delete remaining objects and repeat until a complete inventory definitively proves absence under the selected provider's semantics. If versioning is enabled or suspended, include retained object versions and delete markers and delete their exact version IDs; an empty current-object listing is insufficient. Handle mixed deletion results, retention restrictions, access denial, invalid responses and unknown inventory as unresolved until positively reconciled. See [S3 version inventory](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html) and [per-object deletion results](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html).
+
+The final database transaction checks the current cleanup identity/version/owner and database-time unexpired lease, exact abandoned target, absence of active references, and the evidence revision used for the completed post-settlement scan. Only then finish the prefix intent and apply existing aggregate cleanup rules. Proof that arrives during or after an earlier empty scan requires a new scan; do not relabel the earlier observation as post-settlement. Resolve a lost completion acknowledgment on the primary before repeating state changes. No transaction remains open across storage work.
+
+If objects remain, storage is unknown or proof is missing, retain the durable intent and periodic full-prefix reconciliation. This may remain pending indefinitely. Prolonged uncertainty or persistent permission/retention failures flags operator review while sweeps remain scheduled with bounded work and backoff; review or retry exhaustion does not silently close or suspend them. Record attempt, target, proof state/revision, last scan, next check and unresolved duration in internal diagnostics.
+
+The existing lifecycle rule for incomplete multipart uploads does not clean up completed output objects. Add no broad expiration rule that could delete active media. Cleanup ownership loss, unknown commits or missing writer evidence never authorizes changing a newer job state.
+
+### Required output-cleanup scenarios
+
+These are future runtime acceptance scenarios; the documentation checks do not execute storage races.
+
+| Scenario | Required outcome |
+| --- | --- |
+| An old PUT completes after deletion and an empty scan | Keep intent pending without settlement proof; a later sweep discovers and deletes the late object. Never record final completion from the earlier scan. |
+| Old worker pauses before issuing a queued PUT, then resumes after fencing | No inferred closure. Retain old-attempt reconciliation; later writes cannot change the newer attempt or become active. |
+| Graceful writer closure and all writes have conclusive outcomes | Save exact historical evidence, then run a fresh complete inventory. Finish only after verified absence and the fenced final database check. |
+| SDK timeout, cancellation or presumed worker death | These do not establish storage settlement. Even repeated empty scans leave the intent scheduled and pending. |
+| Writer closed but one write has an unknown outcome | Keep settlement unresolved; visible abandoned objects may be swept, but final completion is forbidden. |
+| Closure evidence for attempt A arrives while B runs | Append evidence only to A. Reconcile A under its cleanup lease without changing B or its outputs. |
+| Closure proof arrives during an empty scan | Start a new full scan after reading the proof. Do not finish using the pre-proof scan. |
+| READY/finalization is unresolved or the prefix is actively referenced | Preserve objects; resolve authoritative state before deciding abandonment or deletion eligibility. |
+| Two cleaners race or a cleanup lease expires | Only the current owner/version can finish. A stale scan cannot authorize an unguarded state update. |
+| Final cleanup commit succeeds but its response is lost | Reread and preserve the committed outcome; repeat safely only after authoritative resolution. |
+| Inventory is paginated/versioned, or deletion partly fails | Visit every page and relevant version/marker. Retain unresolved targets and errors; no completion from a current-only or partial listing. |
+| Evidence persistence fails or uncertainty persists beyond review threshold | Leave proof unknown and cleanup scheduled, without blocking worker settlement indefinitely. Retain history and backoff sweeps; operator review does not imply completion. |
+
+## Later audit: initialization, worker recovery and cleanup
 
 Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
 
-Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Original findings **4–8 remain open**: abandoned-output cleanup versus in-flight writes, reopening completion with an unresolved earlier call, media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
+Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Original findings **5–8 remain open**: reopening completion with an unresolved earlier call, media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
 
 ## Review concerns and resolutions
 
@@ -231,4 +290,4 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 
 ## Configuration still deferred
 
-As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.
+As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. None supplies a time-based substitute for missing write-settlement proof. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.

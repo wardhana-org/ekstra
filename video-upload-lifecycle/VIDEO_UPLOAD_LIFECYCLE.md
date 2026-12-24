@@ -440,7 +440,7 @@ sequenceDiagram
     Q->>W: Deliver processing message
     Note over W,Q: One delivery coordinator settles once; renewal only signals cancellation<br/>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets
     Note over W,D: Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br/>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br/>Only a successful new claim increments the shared G/H/L attempt count
-    Note over W,D: Required operations stop their stage on error and use H4; never run dependent steps<br/>Progress is optional; checksum, metadata and terminal writes are required<br/>Unknown commits: bounded serialized primary resolution before repeating writes
+    Note over W,D: Required operations stop their stage on error and use H4; never run dependent steps<br/>Progress/closure reporting optional; checksum/source metadata and terminal writes required<br/>Unknown commits: bounded serialized primary resolution before repeating writes
     Note over W,Q: Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br/>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br/>Channel loss requeues unacked deliveries; cancellation alone does not
 
     W->>D: Claim due job below shared attempt limit; create attempt atomically
@@ -562,6 +562,7 @@ sequenceDiagram
                 end
             end
             W->>W: End processing context; stop local work and signal renewal to stop
+            W->>D: Best-effort attempt-only closure/settlement evidence; missing proof stays UNKNOWN
         end
 
         W->>W: Coordinator settles once after local work and renewal stop
@@ -768,6 +769,7 @@ sequenceDiagram
         end
     end
 
+    Note over A,S: Prefix sweeps may run while writes are unresolved; completion needs proof<br/>Require abandoned/non-active target, closed writer, settled writes and a later full empty scan<br/>Expiry/cancellation/timeout/quiet time cannot establish closure
     A->>D: Find abandoned attempt prefixes
     D-->>A: Non-active attempt IDs
     A->>D: Persist deduplicated DELETE_ATTEMPT_PREFIX intents<br/>only for fenced, abandoned, non-active outputs
@@ -775,15 +777,15 @@ sequenceDiagram
     loop Each abandoned attempt
         A->>D: Claim prefix cleanup intent and reconfirm fenced abandoned eligibility
         alt Prefix cleanup lease and abandoned eligibility confirmed
-            A->>S: Delete attempt-specific objects
+            A->>S: Delete exact prefix objects/versions; inspect each result
             S-->>A: Deletion response
-            A->>S: Inspect exact attempt prefix
+            A->>S: Inspect all prefix pages/versions; final scan must follow settlement proof
             S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
 
-            alt CONFIRMED_NOT_FOUND
-                A->>D: Record cleanup complete and finish prefix intent
-            else VERIFIED_EXISTS or UNKNOWN
-                A->>D: Keep cleanup pending
+            alt Prefix absent in full post-settlement scan; closure proof confirmed
+                A->>D: Fenced finish; recheck abandonment, active refs and scan proof
+            else Objects remain, storage UNKNOWN or writer settlement unproven
+                A->>D: Retain intent; repeat sweeps with backoff; flag prolonged uncertainty
             end
         else Prefix lease lost or eligibility unknown
             A->>D: Retain intent for reconciliation without deleting
@@ -806,14 +808,14 @@ sequenceDiagram
                 A->>S: Delete exact positively identified invalid object and version
                 A->>S: Inspect that exact object or version
             else Operation is DELETE_ATTEMPT_PREFIX
-                A->>S: Delete only fenced abandoned attempt prefix
-                A->>S: Inspect exact prefix
+                A->>S: Delete only abandoned/non-active prefix objects/versions
+                A->>S: Full prefix scan; require prior writer-settlement proof to finish
             end
             S-->>A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN
-            alt CONFIRMED_NOT_FOUND
+            alt CONFIRMED_NOT_FOUND and prefix post-settlement scan proven when applicable
                 A->>D: Finish intent using cleanup lease<br/>Clear cleanup_pending only when all target intents finished
                 Note right of D: Cancellation becomes ABORTED, expiration becomes EXPIRED<br/>Invalid media stays FAILED, cleanup does not republish or recover it
-            else VERIFIED_EXISTS or UNKNOWN
+            else Storage unresolved or prefix settlement proof missing
                 A->>D: Retain intent with bounded backoff and last outcome<br/>Do not treat timeout or unknown result as deletion
             end
         end
