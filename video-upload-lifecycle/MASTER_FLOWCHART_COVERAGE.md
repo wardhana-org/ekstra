@@ -2,9 +2,9 @@
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
 
-This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant declarations become actor names; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
+This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
-Original source SHA-256 (LF normalized): `ede2dca4d743fe3f0e22c8f48226de33112b14ee288e804a1d3e692cbb7fe7dd`.
+Original source SHA-256 (LF normalized): `796bb3600f68c593cd6ff919ce532a6be4b2e91fe243b88191a898ee1c09f33e`.
 
 | Process | Messages | Notes and section markers | Control statements, including branches and ends |
 | --- | ---: | ---: | ---: |
@@ -14,16 +14,16 @@ Original source SHA-256 (LF normalized): `ede2dca4d743fe3f0e22c8f48226de33112b14
 | D | 34 | 5 | 21 |
 | E | 66 | 9 | 44 |
 | F | 12 | 3 | 10 |
-| G | 30 | 12 | 21 |
-| H | 31 | 7 | 19 |
+| G | 27 | 10 | 22 |
+| H | 33 | 2 | 33 |
 | I | 7 | 1 | 5 |
 | J | 10 | 1 | 7 |
 | K | 65 | 11 | 54 |
 | L | 37 | 8 | 26 |
 
-Total: **718 source statements represented**, **718 checked**, **0 omitted**. Flowchart: **382 nodes**, **473 edges**. **85 ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
+Total: **725 source statements represented**, **725 checked**, **0 omitted**. Flowchart: **395 nodes**, **486 edges**. **76 ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions) and the later [initialization-fencing contract](README.md#initialization-ownership-and-history). The other seven findings from that later audit remain open.
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), and combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy). Original findings 4–8 remain open.
 
 Verify with `node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check`.
 
@@ -228,190 +228,203 @@ These identifiers are rendering details and may change after regeneration. Line 
 | hk | L430, L431 |
 | hl | L433, L434 |
 | hm | L438 |
-| hn | L440, L441, L443, L445, L446, L447 |
-| ho | L449, L451, L454, L456, L463, L578 |
-| hp | L450 |
-| hq | L452, L453 |
-| hr | L455 |
-| hs | L457 |
-| ht | L458, L460, L462 |
-| hu | L459 |
-| hv | L461 |
+| hn | L440, L441, L442, L443, L444, L446, L447 |
+| ho | L449, L452, L454, L457, L459, L461, L468, L575 |
+| hp | L450, L451 |
+| hq | L453 |
+| hr | L455, L456 |
+| hs | L458 |
+| ht | L460 |
+| hu | L462 |
+| hv | L463, L465, L467 |
 | hw | L464 |
-| hx | L465 |
-| hy | L467, L486, L577 |
-| hz | Synthetic control, trigger, or scope node |
-| ia | L468, L469 |
-| ib | L471, L484 |
-| ic | Synthetic control, trigger, or scope node |
-| id | L472 |
-| ie | L474, L476, L479, L483 |
-| if | L475 |
-| ig | L477, L478 |
-| ih | L480, L481, L482 |
-| ii | L485 |
-| ij | L487 |
-| ik | L488, L489, L490, L491 |
-| il | L492, L494, L495 |
-| im | L497, L508, L576 |
-| in | L498, L499 |
-| io | L501, L504, L507 |
-| ip | L502, L503 |
-| iq | L505, L506 |
-| ir | L509, L510 |
-| is | L512 |
-| it | L514, L515, L516, L517 |
-| iu | L518, L519, L521 |
-| iv | L523, L532 |
-| iw | Synthetic control, trigger, or scope node |
-| ix | L524 |
-| iy | L526, L528, L531 |
-| iz | L527 |
-| ja | L529, L530 |
-| jb | L534, L535, L536, L538 |
-| jc | L540, L554, L575 |
-| jd | L541, L543, L544 |
-| je | L546, L549, L553 |
-| jf | L547 |
-| jg | L548 |
-| jh | L550, L551, L552 |
-| ji | L555, L556 |
-| jj | L558, L563, L567, L571, L574 |
-| jk | L559, L560, L561, L562 |
-| jl | L564 |
-| jm | L565, L566 |
-| jn | L568, L569, L570 |
-| jo | L572, L573 |
-| jp | L580 |
-| jq | L582, L588 |
-| jr | Synthetic control, trigger, or scope node |
-| js | L583, L584, L585, L586 |
-| jt | L587 |
-| ju | L590, L592, L594 |
-| jv | L591 |
-| jw | L593 |
-| jx | L596 |
-| jy | L598, L615 |
-| jz | Synthetic control, trigger, or scope node |
-| ka | L599, L600, L601, L602 |
-| kb | L604, L606, L608, L610, L614 |
-| kc | L605 |
-| kd | L607 |
-| ke | L609 |
-| kf | L611, L612 |
-| kg | L613 |
-| kh | L617 |
-| ki | L619, L620, L621 |
-| kj | L623, L670 |
-| kk | Synthetic control, trigger, or scope node |
-| kl | L624, L625 |
-| km | L626, L628, L669 |
-| kn | L627 |
-| ko | L629, L642, L668 |
-| kp | L630, L631 |
-| kq | L633, L636, L638, L641 |
-| kr | L634, L635 |
-| ks | L637 |
-| kt | L639 |
-| ku | L640 |
-| kv | L643, L644 |
-| kw | L646, L648, L651, L667 |
-| kx | L647 |
-| ky | L649 |
-| kz | L650 |
-| la | L652 |
-| lb | L653 |
-| lc | L654, L664, L666 |
-| ld | L655, L661 |
-| le | Synthetic control, trigger, or scope node |
-| lf | L656, L657, L658, L659 |
-| lg | L660 |
-| lh | L663 |
-| li | L665 |
-| lj | L671 |
-| lk | L673, L674 |
-| ll | L676, L753 |
-| lm | Synthetic control, trigger, or scope node |
-| ln | L677 |
-| lo | L678, L680, L683, L752 |
-| lp | L679 |
-| lq | L681, L682 |
-| lr | L684, L685, L686, L687 |
-| ls | L688, L700, L702, L747, L750 |
-| lt | L689 |
-| lu | L690, L693, L697, L699 |
-| lv | L691, L692 |
-| lw | L694, L695, L696 |
-| lx | L698 |
-| ly | L701 |
-| lz | L703, L704 |
-| ma | L705, L731, L744, L746 |
-| mb | L706 |
-| mc | L707, L709, L730 |
-| md | L708 |
-| me | L710 |
-| mf | L711, L713, L729 |
-| mg | L712 |
-| mh | L714, L715, L716, L717 |
-| mi | L718 |
-| mj | L719, L722, L726, L728 |
-| mk | L720 |
-| ml | L721 |
-| mm | L723, L724, L725 |
-| mn | L727 |
-| mo | L732, L733 |
-| mp | L734, L737, L741, L743 |
-| mq | L735 |
-| mr | L736 |
-| ms | L738, L739, L740 |
-| mt | L742 |
-| mu | L745 |
-| mv | L748, L749 |
-| mw | L751 |
-| mx | L755 |
-| my | L757, L758 |
-| mz | L760, L772 |
-| na | Synthetic control, trigger, or scope node |
-| nb | L761, L762 |
-| nc | L763, L766, L769, L771 |
-| nd | L764, L765 |
-| ne | L767, L768 |
-| nf | L770 |
-| ng | L774, L775, L776 |
-| nh | L778, L794 |
-| ni | Synthetic control, trigger, or scope node |
-| nj | L779 |
-| nk | L780, L791, L793 |
-| nl | L781, L782, L783, L784 |
-| nm | L786, L788, L790 |
-| nn | L787 |
-| no | L789 |
-| np | L792 |
-| nq | L796, L797, L798 |
-| nr | L800, L823 |
-| ns | Synthetic control, trigger, or scope node |
-| nt | L801 |
-| nu | L802, L804, L822 |
-| nv | L803 |
-| nw | L805, L808, L811, L814 |
-| nx | L806, L807 |
-| ny | L809, L810 |
-| nz | L812, L813 |
-| oa | L815 |
-| ob | L816, L819, L821 |
-| oc | L817, L818 |
-| od | L820 |
-| oe | L825, L826, L827, L828 |
-| of | L830, L831, L833, L834, L836 |
-| og | Synthetic control, trigger, or scope node |
-| oh | Synthetic control, trigger, or scope node |
-| oi | Synthetic control, trigger, or scope node |
-| oj | Synthetic control, trigger, or scope node |
-| ok | Synthetic control, trigger, or scope node |
-| ol | Synthetic control, trigger, or scope node |
-| om | Synthetic control, trigger, or scope node |
-| on | Synthetic control, trigger, or scope node |
-| oo | Synthetic control, trigger, or scope node |
-| op | Synthetic control, trigger, or scope node |
-| oq | Synthetic control, trigger, or scope node |
-| or | Synthetic control, trigger, or scope node |
+| hx | L466 |
+| hy | L469 |
+| hz | L471, L485, L565 |
+| ia | Synthetic control, trigger, or scope node |
+| ib | L472 |
+| ic | L473, L483 |
+| id | Synthetic control, trigger, or scope node |
+| ie | L474 |
+| if | L475, L477, L479, L482 |
+| ig | L476 |
+| ih | L478 |
+| ii | L480, L481 |
+| ij | L484 |
+| ik | L486, L487, L488, L489 |
+| il | L490, L491, L492 |
+| im | L494, L497, L545 |
+| in | L495, L496 |
+| io | L498 |
+| ip | L500, L502, L544 |
+| iq | L501 |
+| ir | L503 |
+| is | L505, L506, L507, L508 |
+| it | L509 |
+| iu | L511, L513, L543 |
+| iv | L512 |
+| iw | L514 |
+| ix | L515, L522 |
+| iy | Synthetic control, trigger, or scope node |
+| iz | L516 |
+| ja | L517, L519, L521 |
+| jb | L518 |
+| jc | L520 |
+| jd | L523, L524, L525, L526 |
+| je | L528, L540, L542 |
+| jf | L529, L530 |
+| jg | L531, L533, L535, L537, L539 |
+| jh | L532 |
+| ji | L534 |
+| jj | L536 |
+| jk | L538 |
+| jl | L541 |
+| jm | L547, L563 |
+| jn | Synthetic control, trigger, or scope node |
+| jo | L548, L549 |
+| jp | L550, L552, L554, L556, L558, L560, L562 |
+| jq | L551 |
+| jr | L553 |
+| js | L555 |
+| jt | L557 |
+| ju | L559 |
+| jv | L561 |
+| jw | L564 |
+| jx | L567 |
+| jy | L568, L570, L572, L574 |
+| jz | L569 |
+| ka | L571 |
+| kb | L573 |
+| kc | L577 |
+| kd | L579, L585 |
+| ke | Synthetic control, trigger, or scope node |
+| kf | L580, L581, L582, L583 |
+| kg | L584 |
+| kh | L587, L589, L591 |
+| ki | L588 |
+| kj | L590 |
+| kk | L593 |
+| kl | L595, L612 |
+| km | Synthetic control, trigger, or scope node |
+| kn | L596, L597, L598, L599 |
+| ko | L601, L603, L605, L607, L611 |
+| kp | L602 |
+| kq | L604 |
+| kr | L606 |
+| ks | L608, L609 |
+| kt | L610 |
+| ku | L614 |
+| kv | L616, L617, L618 |
+| kw | L620, L667 |
+| kx | Synthetic control, trigger, or scope node |
+| ky | L621, L622 |
+| kz | L623, L625, L666 |
+| la | L624 |
+| lb | L626, L639, L665 |
+| lc | L627, L628 |
+| ld | L630, L633, L635, L638 |
+| le | L631, L632 |
+| lf | L634 |
+| lg | L636 |
+| lh | L637 |
+| li | L640, L641 |
+| lj | L643, L645, L648, L664 |
+| lk | L644 |
+| ll | L646 |
+| lm | L647 |
+| ln | L649 |
+| lo | L650 |
+| lp | L651, L661, L663 |
+| lq | L652, L658 |
+| lr | Synthetic control, trigger, or scope node |
+| ls | L653, L654, L655, L656 |
+| lt | L657 |
+| lu | L660 |
+| lv | L662 |
+| lw | L668 |
+| lx | L670, L671 |
+| ly | L673, L750 |
+| lz | Synthetic control, trigger, or scope node |
+| ma | L674 |
+| mb | L675, L677, L680, L749 |
+| mc | L676 |
+| md | L678, L679 |
+| me | L681, L682, L683, L684 |
+| mf | L685, L697, L699, L744, L747 |
+| mg | L686 |
+| mh | L687, L690, L694, L696 |
+| mi | L688, L689 |
+| mj | L691, L692, L693 |
+| mk | L695 |
+| ml | L698 |
+| mm | L700, L701 |
+| mn | L702, L728, L741, L743 |
+| mo | L703 |
+| mp | L704, L706, L727 |
+| mq | L705 |
+| mr | L707 |
+| ms | L708, L710, L726 |
+| mt | L709 |
+| mu | L711, L712, L713, L714 |
+| mv | L715 |
+| mw | L716, L719, L723, L725 |
+| mx | L717 |
+| my | L718 |
+| mz | L720, L721, L722 |
+| na | L724 |
+| nb | L729, L730 |
+| nc | L731, L734, L738, L740 |
+| nd | L732 |
+| ne | L733 |
+| nf | L735, L736, L737 |
+| ng | L739 |
+| nh | L742 |
+| ni | L745, L746 |
+| nj | L748 |
+| nk | L752 |
+| nl | L754, L755 |
+| nm | L757, L769 |
+| nn | Synthetic control, trigger, or scope node |
+| no | L758, L759 |
+| np | L760, L763, L766, L768 |
+| nq | L761, L762 |
+| nr | L764, L765 |
+| ns | L767 |
+| nt | L771, L772, L773 |
+| nu | L775, L791 |
+| nv | Synthetic control, trigger, or scope node |
+| nw | L776 |
+| nx | L777, L788, L790 |
+| ny | L778, L779, L780, L781 |
+| nz | L783, L785, L787 |
+| oa | L784 |
+| ob | L786 |
+| oc | L789 |
+| od | L793, L794, L795 |
+| oe | L797, L820 |
+| of | Synthetic control, trigger, or scope node |
+| og | L798 |
+| oh | L799, L801, L819 |
+| oi | L800 |
+| oj | L802, L805, L808, L811 |
+| ok | L803, L804 |
+| ol | L806, L807 |
+| om | L809, L810 |
+| on | L812 |
+| oo | L813, L816, L818 |
+| op | L814, L815 |
+| oq | L817 |
+| or | L822, L823, L824, L825 |
+| os | L827, L828, L830, L831, L833 |
+| ot | Synthetic control, trigger, or scope node |
+| ou | Synthetic control, trigger, or scope node |
+| ov | Synthetic control, trigger, or scope node |
+| ow | Synthetic control, trigger, or scope node |
+| ox | Synthetic control, trigger, or scope node |
+| oy | Synthetic control, trigger, or scope node |
+| oz | Synthetic control, trigger, or scope node |
+| pa | Synthetic control, trigger, or scope node |
+| pb | Synthetic control, trigger, or scope node |
+| pc | Synthetic control, trigger, or scope node |
+| pd | Synthetic control, trigger, or scope node |
+| pe | Synthetic control, trigger, or scope node |

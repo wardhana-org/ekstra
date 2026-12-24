@@ -64,7 +64,8 @@ const sourceNodes = new Map();
 const emittedControls = new Map();
 const metadata = new Map();
 const inlineNotes = new Map();
-const shortActors = new Map([['C', 'Browser'], ['A', 'API'], ['D', 'DB'], ['S', 'S3'], ['O', 'Dispatcher'], ['Q', 'RabbitMQ'], ['W', 'Worker']]);
+// Reuse the original participant codes; the actor legend retains their full names.
+const shortActors = new Map([...actors.keys()].map(key => [key, key]));
 // These messages are observable request exits or cross-process handoff sources.
 // Never merge later actions into their node: that would move the handoff.
 const handoffTexts = new Set([
@@ -273,11 +274,11 @@ const header = `# Complete master video upload flowchart
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
-One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actor names on action nodes retain who sends each request or response. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
+One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Action nodes use the original participant codes; the actor legend gives their full names. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). A later audit also adds [initialization fencing](README.md#initialization-ownership-and-history); its other seven findings remain open. This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history) and combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy). Original findings 4–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
 
 This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
@@ -325,7 +326,7 @@ const coverage = `# Master flowchart source coverage
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
 
-This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant declarations become actor names; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
+This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
 Original source SHA-256 (LF normalized): \`${hash}\`.
 
@@ -335,7 +336,7 @@ ${report}
 
 Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. **${groupedSteps.size} ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions) and the later [initialization-fencing contract](README.md#initialization-ownership-and-history). The other seven findings from that later audit remain open.
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), and combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy). Original findings 4–8 remain open.
 
 Verify with \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check\`.
 

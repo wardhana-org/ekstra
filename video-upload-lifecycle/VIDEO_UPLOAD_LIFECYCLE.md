@@ -438,142 +438,139 @@ sequenceDiagram
     Note over Q,W: G. Deliver and claim processing job
 
     Q->>W: Deliver processing message
-    Note right of Q: Delivery remains unacknowledged<br/>until a durable outcome
+    Note over W,Q: One delivery coordinator settles once; renewal only signals cancellation<br/>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets
+    Note over W,D: Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br/>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br/>Only a successful new claim increments the shared G/H/L attempt count
+    Note over W,D: Required operations stop their stage on error and use H4; never run dependent steps<br/>Progress is optional; checksum, metadata and terminal writes are required<br/>Unknown commits: bounded serialized primary resolution before repeating writes
+    Note over W,Q: Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br/>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br/>Channel loss requeues unacked deliveries; cancellation alone does not
 
-    Note over Q,W: Manual acknowledgement policy<br/>Prefetch equals worker concurrency<br/>Consumer timeout exceeds measured maximum duration<br/>Unexpected redelivery is controlled by fencing
+    W->>D: Claim due job below shared attempt limit; create attempt atomically
+    D-->>W: Confirmed claim/state after bounded resolution, or unresolved
 
-    W->>D: Atomically check due time and shared attempt limit<br/>then claim job and create attempt
-    Note right of D: One configured maximum total attempt count across G, H and L<br/>Increment once only on successful claim below the limit
-    D-->>W: Job state, attempt ID,<br/>lease version and lease result
-
-    alt Job already READY or permanently FAILED
+    alt Claim unresolved or database unavailable after bounded recovery
+        W->>W: Do not process; pause intake if DB unavailable
+        W->>Q: basic.nack requeue=true multiple=false
+    else Job already READY or permanently FAILED
         W->>Q: ACK duplicate delivery
     else Another worker owns a valid lease
         W->>Q: ACK duplicate delivery
-        Note over W,D: Active worker continues<br/>stale-lease recovery handles abandonment
+        Note over W,D: Current owner continues; L1 recovers abandonment after expiry
+    else Confirmed expired PROCESSING attempt recoverable by L1
+        W->>Q: ACK obsolete delivery; L1 fences expiry and schedules continuation
     else Job not due yet
         W->>Q: ACK early duplicate, durable due outbox event remains
     else Attempt limit exhausted before claim
-        W->>D: Atomically mark FAILED and persist operator-review outcome<br/>Do not create attempt or retry event
-        alt Failure transaction committed
+        W->>D: Commit FAILED and operator review; no new attempt or retry event
+        alt Failure commit confirmed after bounded resolution
             W->>Q: ACK delivery after durable failure
-        else Database transaction failed
-            W->>Q: Do not ACK and allow redelivery
+        else Failed or unresolved database outcome
+            W->>Q: basic.nack requeue=true multiple=false
         end
     else Job claim acquired
-        Note right of D: Attempt ID<br/>Lease version<br/>Lease owner<br/>Lease expiry<br/>Attempt count
-        Note over W,Q: Processing durations are measured<br/>before final timeout values are chosen
+        Note right of D: Job/attempt/version/owner/expiry/count<br/>Resolve uncertain claims without creating another attempt
 
         par Independent lease-renewal routine
             W->>W: Start renewal immediately after claim
-            Note right of W: Renew at a configured fraction<br/>of the lease duration
-
             loop Until the processing attempt ends
-                W->>D: Renew using job ID, attempt ID,<br/>and lease version
-
+                W->>D: Renew current job/attempt/version/owner before safe lease deadline
                 alt Renewal accepted
                     D-->>W: Lease extended
-                else Transient failure and retry budget remains
-                    D-->>W: Renewal outcome inconclusive
-                    W->>W: Retry renewal with bounded backoff
-                else Ownership cannot be reconfirmed after retries
-                    D-->>W: Renewal rejected or unavailable
-                    W->>W: Cancel processing context
-                    Note over W: Stop FFmpeg and S3 output operations<br/>Do not commit terminal state or schedule retry
+                else Transient failure within operation, attempt and safe lease budgets
+                    W->>W: Bounded renewal backoff with jitter; unknown response grants no extension
+                else Ownership lost or safe deadline reached
+                    W->>W: Cancel attempt; stop tools and new storage operations; signal coordinator
+                    Note over W,D: No unauthorized state writes or competing retries; H4 resolves disposition
                 end
             end
             W->>W: Stop renewal when attempt context ends
         and Fenced processing attempt
-            Note over W,D: Every progress and terminal write<br/>requires the current attempt ID and lease version
-            W->>D: Progress = INSPECTING
+            W->>D: Optional progress INSPECTING
             W->>S: Read private original video
-            S-->>W: Source video stream
-            W->>W: Calculate canonical SHA-256 while reading
-            W->>D: Save canonical checksum using lease version
+            S-->>W: Complete stream or operational failure
+            W->>W: Calculate full-source SHA-256 while reading
+            W->>D: Persist canonical checksum under worker fence
+            W->>W: Inspect complete source with ffprobe
+            Note right of W: Hashing is separate from media inspection<br/>Check container, codecs, duration, dimensions, frame rate and audio
 
-            W->>W: Inspect source with ffprobe
-            Note right of W: Integrity hashing is separate from ffprobe<br/>Container, codecs, duration,<br/>dimensions, frame rate and audio
+            alt Invalid source or read/inspection/required-write failure
+                W->>W: Classify failure for H4; skip dependent processing
+                Note over W,D: Invalid media requires evidence; tool exit alone is insufficient<br/>Downloads, temp disk and execution faults are operational
+            else Source inspection accepted
+                W->>D: Persist source metadata under worker fence; H starts only after confirmation
 
-            alt Source corrupt, unsupported, or over limits
-                W->>D: Conditionally mark FAILED
-                Note right of D: Require current attempt ID<br/>and lease version
+                alt Source-metadata commit failed or unresolved
+                    W->>W: Resolve required write in H4; skip H until confirmed
+                else Source-metadata commit confirmed
+                    Note over W,S: H. Transcode and generate attempt-specific outputs
 
-                alt Worker still owns lease
-                    D-->>W: Permanent failure committed
-                    W->>Q: ACK permanent failure
-                else Worker lease is stale
-                    D-->>W: Update rejected
-                    W->>Q: ACK stale attempt
-                end
-            else Source accepted
-                W->>D: Save source metadata using lease version
-                D-->>W: Source metadata stored
+                    W->>D: Optional progress TRANSCODING
+                    W->>W: Select output renditions
+                    W->>W: Transcode video and audio
+                    W->>W: Generate HLS master and rendition playlists
+                    W->>W: Generate poster and thumbnails
 
-                Note over W,S: H. Transcode and generate attempt-specific outputs
+                    alt Generation operation fails or attempt cancelled
+                        W->>W: Classify failure for H4; skip upload and finalization
+                    else Generation succeeds
+                        W->>D: Optional progress UPLOADING_OUTPUTS
+                        loop Each required rendition or artifact
+                            W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
+                            alt Artifact stored
+                                S-->>W: Upload successful
+                            else Storage failure
+                                S-->>W: Upload error; required output incomplete
+                            end
+                        end
+                        W->>D: Optional progress VERIFYING_OUTPUTS
+                        W->>S: Verify attempt output inventory
+                        S-->>W: FOUND inventory, CONFIRMED_NOT_FOUND, or UNKNOWN
+                        W->>W: Validate HLS manifests and references
 
-                W->>D: Progress = TRANSCODING
-                W->>W: Select output renditions
-                W->>W: Transcode video and audio
-                W->>W: Generate HLS master playlist
-                W->>W: Generate rendition playlists
-                W->>W: Generate poster and thumbnails
-
-                W->>D: Progress = UPLOADING_OUTPUTS
-
-                loop Each required rendition or artifact
-                    W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
-
-                    alt Artifact stored
-                        S-->>W: Upload successful
-                    else Storage failure
-                        S-->>W: Upload error
-                        Note over W: Required output incomplete
-                    end
-                end
-
-                W->>D: Progress = VERIFYING_OUTPUTS
-                W->>S: Verify attempt output inventory
-                S-->>W: FOUND inventory,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
-
-                W->>W: Validate HLS manifests and references
-
-                alt Inventory FOUND and all required outputs verify
-                    W->>D: Progress = FINALIZING
-
-                    W->>D: Commit active version and READY
-                    Note right of D: Require current attempt ID<br/>and lease version<br/>Save attempt prefix<br/>and output metadata
-
-                    alt Current attempt owns lease
-                        D-->>W: READY committed
-                        W->>Q: ACK completed job
-                    else Attempt lost lease
-                        D-->>W: READY rejected by fencing
-                        W->>S: Leave stale attempt for cleanup
-                        W->>Q: ACK stale delivery
-                    end
-                else Output absent, invalid, or lookup UNKNOWN
-                    W->>D: Resolve failure using attempt ID<br/>and lease version
-                    Note right of D: Use the shared maximum total attempt count<br/>Attempt counter is not incremented while scheduling retry
-
-                    alt Worker no longer owns lease
-                        D-->>W: Failure update rejected by fencing
-                        Note over W: Stop without changing job state<br/>or scheduling a retry
-                        W->>S: Leave stale attempt for cleanup
-                        W->>Q: ACK stale delivery
-                    else Current attempt and retries remain
-                        D-->>W: Commit RETRYING, next-attempt time<br/>and retry outbox event atomically
-                        W->>Q: ACK original delivery
-                        Note over O,Q: Dispatcher publishes retry later<br/>Next claim increments attempt count
-                    else Current attempt and retry limit exhausted
-                        D-->>W: Commit FAILED using current fencing values
-                        W->>Q: Reject without requeue
-                        Note over Q: RabbitMQ routes message<br/>to dead-letter queue
-                    else Database transaction fails
-                        D-->>W: Failure outcome is not durable
-                        W->>Q: Do not ACK and allow redelivery
+                        alt Inventory FOUND and all required outputs verify
+                            W->>D: Optional progress FINALIZING
+                            W->>D: Atomically commit active prefix, output metadata and READY under worker fence
+                            alt READY commit confirmed
+                                D-->>W: READY committed
+                            else Confirmed rollback and same attempt remains authorized
+                                W->>W: Bounded finalization retry using verified outputs; unresolved result uses H4
+                            else Confirmed ownership rejection
+                                W->>W: Stop; preserve outputs; H4 verifies durable continuation
+                            else Commit response lost or database error
+                                W->>W: Preserve outputs; H4 resolves transaction on primary before any retry
+                            end
+                        else Output absent, invalid, or lookup UNKNOWN
+                            W->>W: Classify operational/output failure for H4
+                        end
                     end
                 end
             end
+
+            opt Any G/H failure, cancellation or unresolved outcome
+                W->>D: H4 resolve transaction/state; apply worker fence and shared attempt limit
+                Note over W,D: Same-attempt retries do not increment count<br/>Unknown outcomes cannot authorize retry events, output deletion or ACK
+                alt READY confirmed by resolution
+                    D-->>W: READY committed
+                else Permanent invalid-media failure committed
+                    D-->>W: FAILED with creator-safe media reason
+                else Current retryable failure and retry transaction committed
+                    D-->>W: Commit RETRYING, next-attempt time<br/>and retry outbox event atomically
+                else Permanent operational failure or exhausted limit committed
+                    D-->>W: FAILED with operational reason and operator review
+                else Confirmed terminal duplicate or recoverable stale ownership
+                    D-->>W: Durable terminal, owner, due event or L1-recoverable expired attempt
+                else Database/ownership outcome remains unresolved after bounded recovery
+                    W->>W: Stop; preserve outputs; pause intake if DB unavailable
+                end
+            end
+            W->>W: End processing context; stop local work and signal renewal to stop
+        end
+
+        W->>W: Coordinator settles once after local work and renewal stop
+        alt READY, media failure, retry or durable duplicate/continuation confirmed
+            W->>Q: ACK original or obsolete delivery
+        else Operational FAILED and operator-review commit confirmed
+            W->>Q: Reject without requeue; configured dead-letter route
+        else No confirmed durable disposition
+            W->>Q: basic.nack requeue=true multiple=false
         end
     end
 
@@ -754,20 +751,20 @@ sequenceDiagram
 
     Note over A,S: L. Scheduled processing recovery and cleanup — independent workflow
 
-    A->>D: Find expired processing leases
+    A->>D: Find expired PROCESSING candidates
     D-->>A: Stale processing attempts
 
     loop Each stale processing attempt
-        A->>D: Atomically fence expired attempt and check shared attempt limit
-        Note right of D: Require expired lease version and database time<br/>Do not increment attempt count during recovery
+        A->>D: Recheck PROCESSING, expected expired version and shared limit atomically
+        Note right of D: DB-time expiry; no count increment<br/>Resolve unknown commits on primary before repeating transitions
         alt Retries remain under the shared limit
             A->>D: Fence expired attempt and create retry transaction
             Note right of D: Atomically mark RETRYING and create one due retry outbox event
         else Attempt limit exhausted
             A->>D: Atomically mark FAILED and persist operator-review outcome<br/>Create no retry event or attempt
             Note over A,Q: Recovery owns no broker delivery and cannot reject one<br/>Later duplicate deliveries observe FAILED and are acknowledged
-        else Lease changed or recovery transaction failed
-            A->>A: Skip or retry recovery, do not schedule uncommitted work
+        else State/lease changed or recovery outcome unresolved
+            A->>A: Reread unknown commit; bounded backoff during outage; no uncommitted publication
         end
     end
 

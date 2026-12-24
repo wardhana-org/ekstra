@@ -2,58 +2,96 @@
 
 [Index](README.md) · Previous: [G](g-claim-and-inspect.md) · Next: [J](j-publish-content.md) · Retry dispatch: [F](f-dispatch-job.md)
 
-**Trigger:** G3 accepts the source. This is still the same fenced worker attempt; [G2](g-claim-and-inspect.md#g2-renew-the-lease-alongside-processing) continues renewing throughout H.
+**Trigger:** G3 confirms the source and its required persistence. This remains the same fenced worker attempt; G2 renews throughout H. This is proposed behavior.
+
+All required operations follow the [shared failure and delivery policy](README.md#worker-failure-and-delivery-policy). H4 handles failures from both G and H. Skip dependent steps when a prerequisite fails. One coordinator settles the delivery after local work and renewal stop; individual stages only record or resolve the intended disposition.
 
 ## H1. Transcode and generate artifacts
 
 ```mermaid
 flowchart TD
-    Progress["Progress TRANSCODING"] --> Select["Select output renditions"]
-    Select --> Transcode["Transcode video and audio"]
-    Transcode --> Playlists["Generate HLS master and rendition playlists"]
-    Playlists --> Images["Generate poster and thumbnails"]
-    Images --> Next["Continue to H2"]
+    Progress["Optional progress TRANSCODING"] --> Generate["Select renditions; transcode video/audio<br/>Generate HLS playlists, poster and thumbnails"]
+    Generate --> Result{"All required generation succeeded?"}
+    Result -->|Yes| Next["Continue H2"]
+    Result -->|No or cancelled| Failure["Stop dependent stages; enter H4<br/>Classify media evidence, operational cause or ownership loss"]
 ```
 
-The source does not specify how many thumbnail artifacts are generated. These are media-processing artifacts, separate from the optional single thumbnail assigned to a post.
+Execution failures such as missing tools, temporary-disk exhaustion or cancellation do not themselves establish invalid media. Safe local tool retries start from clean temporary outputs and fit within all budgets. A confirmed permanent operational fault requires FAILED plus operator review; a retryable fault can schedule a new attempt within the shared limit.
+
+The number of thumbnail artifacts remains unspecified. They are processing outputs, separate from the optional single thumbnail assigned to a post. Media-tool sandboxing and resource limits remain original audit finding 6.
 
 ## H2. Upload and verify outputs
 
 ```mermaid
 flowchart TD
-    Start["Progress UPLOADING_OUTPUTS"] --> Put["PUT each required rendition or artifact<br/>under the attempt-specific prefix"]
-    Put --> Result{"Artifact stored?"}
-    Result -->|Yes| Inventory["After required upload attempts:<br/>Progress VERIFYING_OUTPUTS"]
-    Result -->|Storage failure| Incomplete["Record required output as incomplete"]
-    Incomplete --> Inventory
-    Inventory --> Verify["Verify output inventory<br/>Validate HLS manifests and references"]
-    Verify --> Complete{"Inventory FOUND and<br/>all required outputs verified?"}
-    Complete -->|Yes| Finalize["Continue to H3"]
-    Complete -->|Absent, invalid, or UNKNOWN| Failure["Continue to H4"]
+    Start["Optional progress UPLOADING_OUTPUTS"] --> Put["PUT required artifacts to exact attempt targets<br/>Local retries preserve intended bytes"]
+    Put --> Result{"Required uploads confirmed?"}
+    Result -->|Incomplete or unknown after bounded PUT retries| Reconcile["Inspect exact inventory to resolve stored outputs"]
+    Reconcile --> Verify
+    Result -->|Cancelled or permanent operational fault| Failure["H4; preserve uncertain outputs"]
+    Result -->|Yes| Verify["Optional progress VERIFYING_OUTPUTS<br/>Verify inventory and HLS manifests/references"]
+    Verify --> Complete{"Inventory FOUND and all required outputs verify?"}
+    Complete -->|Yes| Finalize["Continue H3"]
+    Complete -->|Absent, invalid or unknown| Failure
 ```
 
-Output prefix: `media/{mediaId}/attempts/{attemptId}/...`. A stale attempt writes to its own prefix rather than overwriting another attempt's outputs.
+Output prefix: `media/{mediaId}/attempts/{attemptId}/...`. Reconcile uncertain PUTs through the exact target and verification. A full verified inventory can establish success after an ambiguous upload response; an incomplete inventory enters H4. An invalid generated manifest is an output failure, not automatic evidence of invalid source media. Each local retry must retain the same intended content for its target.
+
+Attempt prefixes prevent overwriting another attempt's outputs. Cancellation stops new operations but cannot cancel every in-flight storage request. Output-cleanup races remain original audit finding 4; this update does not authorize deletion based only on a local failure or unknown finalization.
 
 ## H3. Finalize the active media version
 
 ```mermaid
 flowchart TD
-    Finalizing["Progress FINALIZING"] --> Commit["Commit active version and READY<br/>Save attempt prefix and output metadata<br/>Require current attempt ID and lease version"]
-    Commit --> Result{"Current attempt owns lease?"}
-    Result -->|Yes| Ready["READY committed<br/>ACK completed job"]
-    Result -->|No| Stale["READY rejected by fencing<br/>Leave stale output for cleanup<br/>ACK stale delivery"]
+    Finalizing["Optional progress FINALIZING"] --> Commit["Atomically save active prefix, output metadata and READY<br/>Require current job/attempt/version/owner<br/>Eligible state and DB-time unexpired lease"]
+    Commit --> Result{"Database result?"}
+    Result -->|Commit confirmed| Ready["Record durable READY disposition"]
+    Result -->|Confirmed rollback; same attempt authorized| Budget{"Retry fits all budgets?"}
+    Budget -->|Yes| Retry["Retry finalization using verified outputs<br/>Same attempt and count"]
+    Retry --> Commit
+    Budget -->|No| Failure["H4: resolve/schedule retry only while authorized<br/>Otherwise confirm continuation or hand off"]
+    Result -->|Confirmed ownership rejection| Stale["Stop; preserve outputs<br/>H4 confirms durable continuation before stale ACK"]
+    Result -->|Timeout, lost response or unclear rejection| Resolve["H4: bounded serialized primary resolution<br/>Wait for earlier transaction; preserve outputs"]
+    Resolve --> State{"Authoritative result?"}
+    State -->|READY committed| Ready
+    State -->|Write rolled back; same attempt authorized| Budget
+    State -->|Terminal duplicate or recoverable stale attempt| Stale
+    State -->|Still unresolved at deadline| Handoff["Record unresolved handoff disposition<br/>No new retry event or cleanup"]
 ```
 
-## H4. Resolve output failure
+The serialized reread must resolve the earlier transaction before interpreting an absent READY state as rollback. Match the durable active prefix and metadata to determine what committed; a later terminal version is an obsolete-delivery result, not authority to publish an old prefix. Retry the finalization write idempotently while still authorized, without rerunning transcoding. An expired or replaced lease cannot be revived by reconnecting. Unknown outcomes never permit deleting candidate outputs.
+
+## H4. Resolve processing failures
 
 ```mermaid
 flowchart TD
-    Resolve["Resolve failure with attempt ID and lease version<br/>Use shared maximum total attempt count<br/>Do not increment attempt count here"] --> Result{"Fenced database outcome?"}
-    Result -->|No longer owns lease| Stale["Do not change job or schedule retry<br/>Leave stale output for cleanup<br/>ACK stale delivery"]
-    Result -->|Owns lease and retries remain| Retry["Atomically commit RETRYING,<br/>next-attempt time, and retry outbox event<br/>ACK original delivery"]
-    Retry --> Later["F dispatches when due<br/>Next successful claim increments attempt count"]
-    Result -->|Owns lease and retries exhausted| Fail["Commit FAILED with fencing values<br/>Reject without requeue<br/>RabbitMQ routes to dead-letter queue"]
-    Result -->|Database transaction fails| Redelivery["Outcome not durable<br/>Do not ACK; allow redelivery"]
+    Resolve["Any G/H required-operation failure, cancellation or uncertainty<br/>Resolve transaction/state on primary within bounded window"] --> State{"Confirmed fenced outcome?"}
+    State -->|READY recovered| Ready["Record READY disposition"]
+    State -->|Terminal duplicate or durable continuation| Stale["No competing write or retry<br/>Record duplicate/stale disposition"]
+    State -->|Current invalid media; failure commit confirmed| Media["FAILED with safe media reason<br/>Record media-failure disposition"]
+    State -->|Current retryable failure; budget exhausted locally; attempts remain| Retry["Atomically commit RETRYING, due time and one retry event<br/>Record retry disposition only after confirmation"]
+    State -->|Permanent operational fault or total limit exhausted| Fail["Commit FAILED with operational reason and operator review<br/>Record operational-failure disposition only after confirmation"]
+    State -->|Required database outcome unresolved| Handoff["Stop; preserve outputs; no speculative retry event<br/>Pause intake if DB unavailable; record unresolved disposition"]
+    Retry --> Durable{"Commit confirmed after bounded resolution?"}
+    Fail --> Durable
+    Durable -->|Yes| Recorded["Retain confirmed disposition"]
+    Durable -->|No or unknown at deadline| Handoff
 ```
 
-This uses the same configured maximum total attempt count as G1 claiming and [L1](l-processing-recovery-and-cleanup.md#l1-recover-expired-processing-leases) crash recovery. H can reject its own delivery into the dead-letter queue after durable failure; L1 owns no broker delivery and instead records an operator-review outcome.
+An authoritative reread can recover a required write and resume its dependent stage while the same attempt remains valid. Otherwise, H4 selects one durable outcome or the unresolved handoff. Every invalid-media failure write uses the same commit-resolution rules; an uncertain FAILED response is not permission to ACK.
+
+Retry state, next-attempt time and outbox event commit together. No retry is scheduled after losing ownership. G1, H4 and L1 use the same total attempt limit; only successful claims increment it. Operational exhaustion is visible through operator review. Durable continuations include another valid owner, a due outbox event, or an expired PROCESSING attempt eligible for L1; an unclassified zero-row update or an unavailable database is insufficient.
+
+### Delivery coordinator
+
+```mermaid
+flowchart TD
+    Stop["End attempt context; stop tools/local work/new storage operations<br/>Wait for renewal to stop; settle once on original channel/tag"] --> Outcome{"Confirmed disposition?"}
+    Outcome -->|READY, media FAILED, committed retry or durable duplicate/continuation| Ack["ACK original or obsolete delivery"]
+    Outcome -->|Owned operational FAILED plus review committed| Reject["Reject without requeue<br/>Configured dead-letter route"]
+    Outcome -->|Unresolved| Nack["basic.nack requeue=true multiple=false"]
+```
+
+Renewal only signals cancellation. A concurrent cancellation does not overwrite a confirmed terminal outcome; the coordinator resolves state and chooses exactly one disposition. G1 retains its separate pre-claim exhaustion ACK after durable operator-review failure. L1 owns no delivery.
+
+Individual NACKs hand off unresolved work on a healthy channel after bounded backoff/recovery. During sustained DB unavailability, pause subscriptions and resume after successful primary probes with backoff/jitter. Cancellation alone does not requeue in-flight deliveries. If the broker channel is lost or settlement is uncertain, discard/recover that channel, cancel its local attempts and rely on redelivery plus G1's durable checks. Do not ACK an unresolved job or reuse its delivery tag on a new channel.

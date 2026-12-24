@@ -8,15 +8,27 @@
 
 ```mermaid
 flowchart TD
-    Find["Find expired processing leases"] --> Fence["Atomically check expired lease version and database time<br/>Fence old attempt and check shared maximum total attempt count"]
+    Find["Find expired processing candidates; selection is not ownership"] --> Fence["Recheck eligible PROCESSING state and expired version using DB time<br/>Atomically fence old attempt and check shared total attempt count"]
     Fence --> Result{"Recovery outcome?"}
     Result -->|Retries remain| Retry["Atomically mark RETRYING and create one due retry outbox event<br/>Do not increment attempt count"]
     Retry --> Dispatch["F dispatches; G increments count only on successful claim below limit"]
     Result -->|Limit exhausted| Failed["Atomically mark FAILED and persist operator-review outcome<br/>Create no attempt or retry event"]
-    Result -->|Lease changed or transaction failed| Skip["Skip or retry recovery<br/>Do not publish uncommitted work"]
+    Result -->|State or lease changed| Skip["Skip; preserve READY/new owner/committed continuation"]
+    Result -->|Database error or unknown commit| Resolve["Bounded serialized primary resolution<br/>Confirm earlier outcome before repeating transition"]
+    Resolve --> Recovery{"Outcome resolved?"}
+    Recovery -->|Committed retry or failure| Done["Retain durable outcome; do not create another event"]
+    Recovery -->|READY, new owner or existing continuation| Skip
+    Recovery -->|Confirmed rollback; still eligible| Fence
+    Recovery -->|Unavailable or unresolved at deadline| Wait["Back off; pause DB-dependent recovery during outage<br/>No uncommitted publication or broker settlement"]
 ```
 
 G, H, and L share one configured maximum total attempt count. Recovery owns no RabbitMQ delivery and cannot reject one into a dead-letter queue. A later duplicate delivery sees FAILED and is acknowledged. The durable operator-review outcome makes scheduler-detected exhaustion visible. This resolves concern 3.
+
+The [worker failure and delivery policy](README.md#worker-failure-and-delivery-policy) defines the handoff from a stopped worker. A worker unable to confirm finalization or save a retry preserves outputs and explicitly returns its delivery. Redelivery can arrive while its old lease is still valid: G1 may ACK the confirmed duplicate, leaving L1 responsible if the former owner has stopped. L1 waits for expiry and serializes with terminal commits and new ownership; it does not act on the earlier candidate selection alone.
+
+If the finalization transaction committed READY, recovery observes that state and leaves its active outputs intact. Otherwise, a confirmed expired PROCESSING attempt is fenced and gets one atomic RETRYING/due-event transition or durable operational exhaustion outcome. Two schedulers cannot create competing retry events. Recovery does not increment count; only the later successful G1 claim does. Reconnecting never restores an older worker's authority.
+
+An unknown recovery commit is reread before another retry event is created. If its resolution window expires, retain the candidate for a later scheduled check with backoff; no message is owned to ACK/NACK. During PostgreSQL outages L1 waits and probes with bounded backoff/jitter, then rechecks authoritative state. This closes combined later-audit findings 2/3 at the specification level; the earlier numbered concern 3 above is the separate attempt-limit review.
 
 ## L2. Clean abandoned attempt outputs
 
