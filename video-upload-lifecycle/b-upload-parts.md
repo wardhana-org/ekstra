@@ -31,3 +31,5 @@ flowchart TD
 ```
 
 Parts may upload in parallel. Browser progress measures transfer, not transcoding. If the browser closes, use [C](c-resume-upload.md) to discover which parts storage already has.
+
+Repair after a completion mismatch is available only once the [E3/K3 reopening gate](e-complete-upload.md#shared-e3k3-reopening-gate) confirms UPLOADING. A pending repair request or expired completion lease does not authorize new part URLs. Return current COMPLETING state while unresolved. Already issued signed URLs are not revoked by this gate; database fencing does not cancel storage requests already in progress.

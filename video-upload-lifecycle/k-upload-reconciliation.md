@@ -54,7 +54,7 @@ Never choose an UploadId and associate it using the object key alone. A late ini
 
 ```mermaid
 flowchart TD
-    Find["Find stale or review-flagged COMPLETING sessions"] --> Claim["Acquire expired completion lease using database time<br/>Increment version; load manifest, storage identity, call intents and deadline"]
+    Find["Find stale or review-flagged COMPLETING sessions"] --> Claim["Claim expired completion lease using DB time; advance owner version<br/>Retain manifest generation, admission/repair state, all call history and deadline"]
     Claim --> State{"Recovery result?"}
     State -->|Another active owner or claim lost| Skip["Skip without mutating storage"]
     State -->|Manifest missing| Missing["Preserve COMPLETING; flag internal inconsistency for review<br/>Do not complete or delete without verification inputs"]
@@ -71,14 +71,19 @@ flowchart TD
 
 ### Resume the saved manifest or resolve disappearance
 
+K3 uses the [shared E3/K3 reopening gate](e-complete-upload.md#shared-e3k3-reopening-gate) and [generation/admission contract](README.md#completion-repair-and-manifest-generations). Reclamation cannot replace a manifest, discard older calls or reopen a closed generation. Pending repair is resumed even if a later part observation no longer shows a mismatch.
+
 ```mermaid
 flowchart TD
     Inspect["Inspect multipart upload"] --> Result{"Multipart result?"}
     Result -->|Unknown| Wait["Preserve COMPLETING; schedule read-only recheck"]
     Result -->|Absent| Recheck["Recheck final object after multipart disappearance"]
-    Result -->|Exists| Validate{"Uploaded parts match saved manifest?"}
-    Validate -->|No| Reopen["Fenced return to UPLOADING with creator-safe error<br/>Release claim; new manifest requires new version"]
-    Validate -->|Yes| Intent["Persist validated manifest and completion-call intent<br/>Guard owner, version, unexpired lease, deadline not reached and no review flag"]
+    Result -->|Exists| Repair{"Repair pending or parts mismatch?"}
+    Repair -->|Yes| Gate["Close admission and retain pending repair under current fence<br/>Resolve all issuer/call history across owners and SDK sends<br/>Use shared E3 gate with fresh object/multipart checks after proof"]
+    Gate --> Safe{"Reopening proof and guarded transaction confirmed?"}
+    Safe -->|Yes| Reopen["UPLOADING with next manifest generation and advanced fence<br/>Owner released; old generation/history retained; B/C can repair"]
+    Safe -->|No or unknown| Pending["Preserve COMPLETING, saved manifest and admission closure<br/>No new completion under closed generation; reconcile/review"]
+    Repair -->|No| Intent["Persist call intent for retained generation and exact storage identity<br/>Guard owner/version, valid lease/state, open admission<br/>Deadline not reached and no review flag"]
     Intent --> Guard{"Guarded intent confirmed?"}
     Guard -->|No or unknown| Stop["Do not issue completion; reread guarded state"]
     Guard -->|Yes| Complete["CompleteMultipartUpload with saved manifest and exact UploadId<br/>Parse body and record call outcome"]
@@ -87,9 +92,13 @@ flowchart TD
     Attributes --> Verify
     Verify -->|Found and valid| Recover["Fenced recovery of UPLOADED, unique job and outbox<br/>Clear review flag"]
     Verify -->|Found and invalid| Cleanup["Atomically mark FAILED and persist DELETE_OBJECT intent<br/>Attempt deletion; L3 retries unresolved cleanup"]
-    Verify -->|Absent or unknown| Pending["Preserve COMPLETING and unresolved call intents<br/>Earlier completion may still be in flight<br/>Reconcile again; next deadline check can flag review"]
+    Verify -->|Absent or unknown| Unresolved["Preserve COMPLETING and unresolved call intents<br/>Earlier completion may still be in flight<br/>Reconcile again; next deadline check can flag review"]
 ```
 
-All recovery commits, reopening, review updates, and cleanup-intent creation require the current completion version and owner. Failed or uncertain commits are reread and retried idempotently. Database fencing cannot cancel a storage request already issued by an older owner. Review is an internal flag; creator status remains COMPLETING and completion requests return 202 while pending. A later verified object can recover and clear the flag.
+All recovery commits, reopening, review updates and cleanup-intent creation require current completion owner/version/generation, eligible state and an unexpired database-time lease. Reopening also checks unchanged proof/history revision, closed admission, pending repair, fresh absent-object/live-multipart observations, no review flag and deadline not reached. Failed or uncertain commits are resolved on the primary; if the authoritative state advanced, honor it rather than resetting it. The shared gate's commit-resolution paths apply here too.
+
+An admitted sender may dispatch after losing its lease; closing admission prevents new intents but cannot cancel previously admitted or already-issued calls. Retain these possibilities until every issuer and SDK attempt is conclusively settled. Lease expiry, an absent dispatch marker, a final failed retry or repeated absence observations cannot substitute for proof. A historical success never authorizes reopening that multipart upload. Late reports update history only, without parent transitions or admission changes.
+
+If the gate finds an object, preserve COMPLETING and let the next normal K3 object-verification pass recover against the retained manifest. Unknown object state, NoSuchUpload or missing/inconsistent history remains pending/reviewed without a replacement manifest or speculative deletion. Review retains existing read-only pending behavior; automatic reopening and new completion submissions are blocked after its deadline/flag. A later verified object can recover and clear the flag.
 
 This resolves concerns 1, 2, and the original-deletion portion of concern 4. [E](e-complete-upload.md) documents the same protocol for creator requests.

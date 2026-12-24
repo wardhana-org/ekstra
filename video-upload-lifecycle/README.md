@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery and output-cleanup updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup and completion-repair updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
 
 ## Lifecycle overview
 
@@ -24,7 +24,7 @@ flowchart TB
         C -->|Matching file and active session| B
         B -. Cancellation or expiration .-> D
         D -->|Abort confirmed| EndUpload
-        E -. Missing or invalid parts .-> B
+        E -. Reopening confirmed for repair .-> B
     end
 
     subgraph Processing["Process and publish"]
@@ -61,7 +61,7 @@ flowchart TB
 ## How to read the background processes
 
 - **I** reads status independently while F, G, and H run. Polling does not dispatch jobs, advance workers, or publish content. It stops at `READY` or `FAILED`.
-- **K** selects current initialization attempts from A with expired or released leases, then conditionally claims each before storage inspection. It also scans stale `COMPLETING` sessions from E, reclaims expired completion leases, resumes saved manifests, rechecks storage races, and flags persistent uncertainty for operator review.
+- **K** selects current initialization attempts from A with expired or released leases, then conditionally claims each before storage inspection. It also scans stale `COMPLETING` sessions from E, reclaims ownership while retaining manifest generations and admission history, and resumes completion or pending repair through the shared reopening gate. Storage races and persistent uncertainty retain reconciliation/operator review.
 - **L** scans expired worker leases from G/H, abandoned output prefixes from H, and typed cleanup work from initialization, cancellation, expiration, and failed originals. It discovers orphaned multipart uploads for abandoned initialization attempts under separate ownership, without resetting a newer session attempt. Worker recovery checks the same attempt limit as workers. L also covers storage lifecycle housekeeping, outbox archiving, and operator-review reporting.
 - **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job.
 
@@ -91,7 +91,7 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 - **Lease** means temporary ownership of work. A **fenced write** checks current identity, version, owner, unexpired lease using database time, and eligible state, so an old owner cannot overwrite newer state. Candidate selection alone grants no ownership.
 - **Consumer ACK** settles a RabbitMQ delivery. **Consumer NACK** (`basic.nack`) can request requeueing. **Publisher ACK/NACK** confirms or rejects publication and does not report processing completion. The outbox makes database changes and the intent to publish a message durable together.
 - Multipart ETags are opaque identifiers. The worker computes the canonical full-object SHA-256; ffprobe separately checks media structure. A resume fingerprint only catches accidental file mismatches.
-- Completion recovery uses an immutable manifest per version and fenced ownership. Lease expiry does not cancel a storage request already issued. Internal operator review preserves COMPLETING and objects; it adds no public route or status field.
+- Completion recovery uses immutable manifest generations, independent ownership versions, fenced call admission and a proof-based reopening gate. Lease expiry does not cancel a storage request already issued. Internal operator review preserves COMPLETING and objects; it adds no public route or status field.
 - Cleanup intents carry their operation and exact target, are saved before destructive storage work, and remain pending after an unknown result.
 - Private storage, access checks, idempotency, and guarded state transitions still apply when a diagram calls another subprocess. Each subprocess has only the participants it needs.
 - Poster and thumbnail generation in H describes processing artifacts; it does not require multiple post-level thumbnails. The post-level thumbnail limit is a separate content rule.
@@ -273,11 +273,88 @@ These are future runtime acceptance scenarios; the documentation checks do not e
 | Inventory is paginated/versioned, or deletion partly fails | Visit every page and relevant version/marker. Retain unresolved targets and errors; no completion from a current-only or partial listing. |
 | Evidence persistence fails or uncertainty persists beyond review threshold | Leave proof unknown and cleanup scheduled, without blocking worker settlement indefinitely. Retain history and backoff sweeps; operator review does not imply completion. |
 
-## Later audit: initialization, worker recovery and cleanup
+## Completion repair and manifest generations
+
+This contract addresses original finding **5** in E3 and K3. It preserves part repair only when no earlier completion request can still succeed or be sent later. The manifest here is the ordered multipart-completion input, not an HLS playlist. These are proposed logical persistence requirements; they add no runtime implementation, migration, endpoint, public status or HTTP field.
+
+### Keep manifest identity separate from ownership
+
+| Logical record | Required identity and invariant |
+| --- | --- |
+| Manifest generation | Immutable generation ID/hash, ordered part numbers/ETags/checksums, expected size/metadata, and exact provider/bucket/key/S3 UploadId. Old generations and their manifests remain retained. |
+| Completion ownership | Current owner, monotonic fencing version, database-time lease expiry, eligible upload state and existing review/deadline controls. Reclamation advances ownership while retaining the same generation and manifest. |
+| Generation admission and repair | Open/closed completion-call admission, durable repair-pending state and closure revision. Closing a generation is irreversible; reclamation never reopens it or clears pending repair. |
+| Call/dispatch history | Unique call identity, generation/hash and exact storage identity, original issuer/ownership version, confirmed admission, all possible dispatches/SDK retries, conclusive or unknown outcomes, issuer-closure evidence and revision/provenance. Preserve history across ownership versions and generations for the same multipart upload. |
+| Reopening proof | Admission closure, complete history revision, settled non-successful calls and closed issuers, plus fresh final-object and exact multipart observations obtained after that proof. Bind the final guarded transition to this evidence. |
+
+An initial completion claim binds the submitted manifest to its reserved generation before any storage calls. Reclaiming COMPLETING changes ownership, not that binding. A different submitted manifest remains a `409` conflict until a safe reopening commits. A matching manifest does not bypass closed admission or pending repair. Internal generation IDs and ownership versions are not new client request fields.
+
+### Admit every potentially executable call
+
+Persist a call intent atomically with checks for current owner/version, unexpired database-time lease, eligible COMPLETING state, matching generation and exact storage identity, open admission, deadline not reached and no review flag. No storage call follows an unconfirmed admission commit; resolve it on the primary before proceeding. A confirmed commit may be recovered as the same intent instead of creating another record that hides its earlier possibility of dispatch.
+
+Track all SDK transport attempts under that admitted call, including retries whose responses were lost. Outside a pending repair, existing same-manifest completion recovery can admit another guarded call under the same generation. It cannot replace the manifest. Once repair closes admission, no new intent is admitted for that generation, even under a newer owner.
+
+An intent committed before closure may still dispatch later: its original execution could be paused between admission and the storage request. Admission closure, database fencing and lease expiry do not cancel that possibility or an already-issued request. Keep every admitted call unresolved until its actual issuer has permanently stopped dispatch/retry work and all of its transport attempts are accounted for. Other owners cannot infer that an earlier issuer stopped from a timeout, presumed crash or an absent dispatch marker.
+
+### Close admission, then prove reopening safe
+
+When parts mismatch **or repair is already pending**, the current owner atomically closes generation admission, records repair pending and reads consistent call history on the primary. Serialize this transaction with call admission on the same completion record. If admission wins the race, its intent is included in the proof requirement; if closure wins, the new intent is rejected and cannot authorize storage work. Resolve unknown database commits before assuming either outcome. No database transaction spans storage calls or backoff.
+
+| Historical condition after admission closure | Reopening authority |
+| --- | --- |
+| Consistently empty, complete admission history | No call could have been sent under the admission-before-dispatch rule. This permits pre-call repair after the fresh storage checks and final fence. Missing or unavailable history is not the same as a proven empty history. |
+| Call conclusively never issued; actual issuer permanently closed | May contribute to proof if no queued dispatch or SDK retry can still run. An absent response or dispatch marker alone is insufficient. |
+| Every transport attempt conclusively failed; actual issuer closed | May contribute to proof. Parse the full provider response; a final failed retry does not resolve an earlier timed-out request. |
+| Any admitted call, sender, transport outcome or evidence record remains unknown | Keep COMPLETING, saved generation and repair pending. Do not accept a replacement manifest, submit another completion under the closed generation, or infer failure from elapsed time. |
+| Any completion success is confirmed | Do not reopen that multipart upload. Preserve its manifest and use existing object verification/recovery. A missing or contradictory object observation is an inconsistency to reconcile/review, not proof of non-success. |
+
+Use provider-documented no-effect failure semantics for a conclusively non-successful outcome. Parsing a response is necessary but not sufficient: a generic server error or transport exception does not supply that proof by itself. Preserve UNKNOWN when the provider contract cannot establish the outcome.
+
+Late issuer/outcome reports are append-only historical evidence tied to the exact call, generation and storage identity. They cannot change the current owner, parent state, admission closure or active manifest. Missing, conflicting or incomplete evidence blocks reopening. Proof covers all earlier ownership versions and all relevant generations for the exact multipart upload, not just the current claim.
+
+Only after every admitted call is proven never sent or conclusively non-successful, and all admitted issuers are closed, perform fresh storage checks. First read final-object attributes. If the object exists, keep COMPLETING and schedule the existing E2/K3 retained-manifest verification/recovery path on the next normal pass; no repair is advertised. If the lookup is UNKNOWN, preserve state and do not inspect multipart state. Only confirmed object absence permits checking that the exact multipart upload still exists. NoSuchUpload, absent/unknown multipart state or inconsistent history remains pending under the existing reconciliation/review policy.
+
+The final reopening transaction requires current owner/version/generation, an unexpired database-time lease, eligible COMPLETING state, closed admission and repair pending, unchanged proof/history revision, fresh absent-object/live-multipart observations, no review flag and deadline not reached. Recheck these conditions together. If the fence or evidence changed, reread and preserve state instead of making an unguarded update.
+
+On success, atomically change to UPLOADING, advance the manifest generation and ownership fence, release the owner/lease and clear active repair pending. Retain the old closed generation, manifests, calls and proof. Reserve the next generation without binding a replacement manifest; E1 binds and activates its admission only when a later completion claim saves the new manifest. The same manifest bytes may be submitted again under the new generation without reviving the old one.
+
+A lost reopening acknowledgment must be resolved on the primary before reporting repair availability. Return the existing missing/invalid-parts response only after confirmed reopening; otherwise completion remains `202` pending. B/C can resume repair or issue new part URLs only after authoritative UPLOADING state is confirmed. Existing signed part URLs are not revoked by this rule, and storage requests already issued remain outside database fencing.
+
+### Preserve pending repair and review behavior
+
+Pending repair and closed admission survive ownership reclamation and later part observations. Even if parts now match the old manifest, E3/K3 must revisit the reopening gate rather than submit another call under the closed generation. Once the gate succeeds, the creator can repair/recheck parts and submit the replacement through the existing API.
+
+Unknown outcomes remain COMPLETING with bounded reconciliation/backoff and the existing operator-review deadline; lease expiry, repeated absence checks or a quiet period never prove settlement. Reaching the deadline stops automatic completion submissions and reopening. Operator review does not waive proof or justify destructive cleanup; existing verified object recovery can still recover and clear the flag. No automatic fresh multipart upload, forced reupload, speculative deletion or false FAILED transition is introduced.
+
+Record generation/hash, exact storage identity, ownership version, admission/repair state, call/SDK-attempt identity, issuer/outcome evidence, proof revision and blocked-reopen reason in internal diagnostics. Report unresolved senders, incomplete history, inconsistent success observations and prolonged pending repair through the existing operator-review mechanism. Creator responses retain existing safe shapes and statuses.
+
+### Required completion-repair scenarios
+
+These are future runtime acceptance scenarios. Document checks do not execute storage races.
+
+| Scenario | Required outcome |
+| --- | --- |
+| Parts mismatch before any admitted call | Close admission and prove the history empty; fresh absent object plus live multipart and a valid final fence permit UPLOADING with a new generation. |
+| Complete call definitively failed; every issuer and SDK attempt settled | Preserve repair: confirm fresh storage state and reopen atomically. Retain the old closed generation/history. |
+| Admitted sender pauses before dispatch, then a new owner takes over | Keep the intent potentially executable until its original issuer is conclusively closed. Lease expiry/reclamation cannot authorize reopening. |
+| Earlier call or its response is unknown | Retain COMPLETING, manifest and pending repair; no replacement manifest or new call under the closed generation. |
+| Last SDK retry fails but an earlier request timed out | The earlier request remains unresolved; do not classify the whole call as conclusively non-successful. |
+| Call admission races with repair closure | Admission first means a recorded call that must settle; closure first rejects admission before any storage call. |
+| Claim is reclaimed or parts later match during pending repair | Ownership version changes but generation, closed admission and repair intent remain. Revisit the gate instead of resubmitting completion. |
+| Old completion succeeds after its response was lost | Recover the object using its retained manifest and unique job/outbox path; never judge it against an unaccepted replacement. |
+| Admission or historical-outcome commit is ambiguous | Resolve its authoritative outcome. Missing or unavailable history never becomes proof that no call was sent. |
+| Reopening commits but acknowledgment is lost | Reread the generation and UPLOADING state before advertising repair. Do not advance generation twice or discard old history. |
+| Lease expires, review is set or deadline passes during proof/storage checks | Final fence rejects automatic reopening; preserve COMPLETING and pending repair or honor a confirmed later state. |
+| Object lookup is unknown, multipart is absent, or success evidence contradicts absence | No unsafe reopen or speculative cleanup. Keep existing reconciliation/review behavior and inspect multipart only after confirmed object absence. |
+| New manifest or repair URL request arrives before the gate commits | Preserve existing conflict/current-state behavior: different manifest is 409, pending completion stays 202, and new repair URLs require confirmed UPLOADING. After reopening, bind the replacement to the new generation. |
+| Stale issuer reports against an older owner/version or wrong identity | Accept only validated historical evidence for the exact retained call; never restore admission, replace a manifest or change newer ownership. |
+
+## Later audit: initialization, worker recovery, cleanup and completion repair
 
 Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
 
-Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Original findings **5–8 remain open**: reopening completion with an unresolved earlier call, media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
+Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Original findings **6–8 remain open**: media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
 
 ## Review concerns and resolutions
 
@@ -290,4 +367,4 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 
 ## Configuration still deferred
 
-As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. None supplies a time-based substitute for missing write-settlement proof. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.
+As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. Completion-call dispatch/SDK instrumentation and issuer-closure evidence must establish complete history; missing proof stays pending. None supplies a time-based substitute for missing write/call settlement proof. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.

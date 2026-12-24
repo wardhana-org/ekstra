@@ -45,3 +45,5 @@ flowchart TD
 ```
 
 URL authorization and transfer retries are detailed in [B](b-upload-parts.md). The source diagram does not specify additional resume-error branches for inconclusive or missing `ListParts` results.
+
+When completion is pending, do not advertise repair or issue replacement part URLs until the [E3/K3 reopening gate](e-complete-upload.md#shared-e3k3-reopening-gate) confirms UPLOADING. Repair-pending and closed admission survive completion ownership changes; they are not a resumable session by themselves. After confirmed reopening, discover current parts through the existing resume flow and submit the next manifest through E. Existing request/response fields stay unchanged, and previously issued storage requests may still finish.

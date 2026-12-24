@@ -19,8 +19,8 @@ sequenceDiagram
 
     Note over A,S: Storage lookups return FOUND or VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN<br/>UNKNOWN never proves absence or authorizes deletion
 
-    Note over A,D: Every completion state write requires current completion version and lease owner<br/>Reclaim only expired leases using database time<br/>Database fencing cannot cancel an already-issued storage request
-    Note over A,D: Persist manifest per completion version: ordered part numbers, ETags, checksums,<br/>expected size and metadata, provider, bucket, key and exact S3 UploadId<br/>Retry uses saved manifest, missing parts may reopen UPLOADING with a new version
+    Note over A,D: Completion writes require owner/version, DB-time unexpired lease and eligible state<br/>Reclaim only expired leases; fencing cannot cancel issued storage requests
+    Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, expected size/metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
     Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent
     Note over A,D: Parent: current init ID/version/owner/expiry<br/>History: immutable ID/provider/bucket/key; observed UploadIds
@@ -286,9 +286,9 @@ sequenceDiagram
     C->>A: POST /uploads/{uploadId}/complete
     Note right of C: Ordered part numbers,<br/>opaque ETags and part checksums
     A->>A: Authenticate creator and validate manifest syntax
-    A->>D: Authorize and acquire or reclaim completion lease<br/>Persist submitted manifest and hash before storage calls
-    Note right of D: Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br/>Increment completion version on reclaim, use saved manifest<br/>Record owner, lease expiry and reconciliation deadline
-    D-->>A: State, saved manifest, exact storage identity,<br/>completion version, owner and review flag
+    A->>D: Authorize and claim completion; save manifest/hash for a new generation
+    Note right of D: Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br/>Advance owner version; retain saved generation and admission/repair state<br/>Record owner, expiry and reconciliation deadline
+    D-->>A: State, saved manifest/storage identity,<br/>generation, owner version and admission/repair/review state
 
     alt Upload already UPLOADED or processing
         A-->>C: Existing media ID and status
@@ -359,11 +359,18 @@ sequenceDiagram
                 end
             else Multipart upload is VERIFIED_EXISTS
                 A->>A: Validate part count, order, opaque ETags<br/>and checksums against saved manifest
-                alt Parts missing or invalid
-                    A->>D: Guarded return to UPLOADING, release claim<br/>Permit replacement manifest only in a new completion version
-                    A-->>C: Missing or invalid parts
+                alt Parts missing/invalid or repair already pending
+                    A->>D: Close generation admission; record repair pending; read issuer/call history
+                    A->>S: After proven quiescence: recheck object, then multipart only if object absent
+                    A->>D: Set UPLOADING only with safe proof; atomically advance generation/fence and release owner
+                    alt Reopening committed; proof valid, object absent and multipart live
+                        A-->>C: Missing or invalid parts
+                    else Reopen gate not satisfied or database outcome unresolved
+                        A->>D: Keep COMPLETING and old manifest; reconcile without new calls
+                        A-->>C: 202 Completion pending
+                    end
                 else Parts valid
-                    A->>D: Persist validated manifest and completion-call intent<br/>Require current owner, version, unexpired lease, deadline not reached and no review flag
+                    A->>D: Persist call intent for saved generation and exact storage identity<br/>Guard owner/version/valid lease, open admission, deadline and no review flag
                     alt Completion-call guard rejected or database outcome unknown
                         A->>A: Stop without issuing storage completion<br/>Reread ownership and call-intent state
                         A-->>C: 202 Completion pending
@@ -672,14 +679,14 @@ sequenceDiagram
     D-->>A: Completion candidates
 
     loop Each stale completion
-        A->>D: Acquire expired completion lease using database time<br/>Increment version and load saved manifest, call intents and deadline
+        A->>D: Claim expired completion lease with DB time; advance owner version<br/>Load saved generation, admission/repair state, call history and deadline
         alt Another completion owner has a valid lease or claim lost
             A->>A: Skip candidate, do not mutate storage
         else Stored completion manifest is missing
             A->>D: Preserve COMPLETING and flag internal inconsistency for operator review
             Note over A,S: Do not submit completion or delete without verification inputs
         else Recovery claim acquired
-            D-->>A: Current owner and version, manifest and exact storage identity
+            D-->>A: Owner/version, retained generation/storage identity and admission/repair state
             A->>D: If deadline reached, persist operator-review flag<br/>and stop automatic completion submissions
             A->>S: Read final object attributes
             S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
@@ -702,10 +709,17 @@ sequenceDiagram
                 S-->>A: VERIFIED_EXISTS, CONFIRMED_NOT_FOUND, or UNKNOWN
                 alt VERIFIED_EXISTS
                     A->>A: Validate stored manifest against uploaded parts
-                    alt Parts missing or invalid
-                        A->>D: Fenced return to UPLOADING with creator-safe error<br/>Release claim, allow new manifest only in a new version
+                    alt Parts missing/invalid or repair already pending
+                        A->>D: Close generation admission; record repair pending; read issuer/call history
+                        A->>S: After proven quiescence: recheck object, then multipart only if object absent
+                        A->>D: Set UPLOADING only with safe proof; atomically advance generation/fence and release owner
+                        alt Reopening committed; proof valid, object absent and multipart live
+                            D-->>A: UPLOADING reopened for repair
+                        else Reopen gate not satisfied or database outcome unresolved
+                            A->>D: Keep COMPLETING and old manifest; reconcile without new calls
+                        end
                     else Stored manifest is valid
-                        A->>D: Persist validated manifest and completion-call intent<br/>Require current owner, version, unexpired lease, deadline not reached and no review flag
+                        A->>D: Persist call intent for saved generation and exact storage identity<br/>Guard owner/version/valid lease, open admission, deadline and no review flag
                         alt Completion-call guard rejected or database outcome unknown
                             A->>A: Stop without issuing completion, reread guarded intent
                         else Completion-call intent confirmed
