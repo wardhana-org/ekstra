@@ -82,6 +82,7 @@ const handoffTexts = new Set([
   'Recover session and mark UPLOADING', 'Recover UPLOADED, job and outbox',
   'UPLOADING reopened for repair',
   'Fence expired attempt and create retry transaction', 'Cancellation accepted',
+  'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted',
 ]);
 const groupedSteps = new Map();
 let previousMessage = null;
@@ -152,7 +153,7 @@ function emit(record, incoming) {
   }
   previousMessage = null;
   if (record.type === 'alt') {
-    node(record.section, id, 'Outcome?', 'decision', 'diamond');
+    node(record.section, id, 'Result?', 'decision', 'diamond');
     connect(incoming, id);
     const tails = [];
     for (const branch of record.branches) {
@@ -164,7 +165,7 @@ function emit(record, incoming) {
   }
   if (record.type === 'opt') {
     node(record.section, id, record.text, 'decision', 'diamond'); connect(incoming, id);
-    const skip = synthetic(record, 'skip', 'Optional path not taken');
+    const skip = synthetic(record, 'skip', 'Skip');
     edge(id, skip, 'No');
     const tails = emitList(record.branches[0].children, [port(id, 'Yes')]);
     covered.add(record.endLine); sourceNodes.set(record.endLine, id);
@@ -172,9 +173,9 @@ function emit(record, incoming) {
   }
   if (record.type === 'loop') {
     node(record.section, id, `Loop: ${record.text}`, 'decision', 'diamond'); connect(incoming, id);
-    const done = synthetic(record, 'done', 'Loop finished');
-    edge(id, done, 'Finished');
-    const tails = emitList(record.branches[0].children, [port(id, 'Run / continue')]);
+    const done = synthetic(record, 'done', 'Done');
+    edge(id, done, 'Done');
+    const tails = emitList(record.branches[0].children, [port(id, 'Run')]);
     for (const tail of tails) edge(tail.id, id, 'Recheck');
     covered.add(record.endLine); sourceNodes.set(record.endLine, id);
     emittedControls.set(record.line, { id, done, record });
@@ -182,7 +183,7 @@ function emit(record, incoming) {
   }
   if (record.type === 'par') {
     node(record.section, id, 'Run both routines concurrently', 'parallel', 'pill'); connect(incoming, id);
-    const join = synthetic(record, 'join', 'Both routines ended', 'parallel');
+    const join = synthetic(record, 'join', 'Joined', 'parallel');
     for (const branch of record.branches) {
       covered.add(branch.line); sourceNodes.set(branch.line, id);
       const tails = emitList(branch.children, [port(id, branch.label)]);
@@ -241,6 +242,7 @@ handoff('K', 'UPLOADING reopened for repair', 'section_B', 'Confirmed reopening 
 handoff('K', 'Recover UPLOADED, job and outbox', 'section_F', 'Recovered outbox event becomes due');
 handoff('L', 'Fence expired attempt and create retry transaction', 'section_F', 'Retry outbox event becomes due');
 handoff('D', 'Cancellation accepted', 'section_L', 'Scheduled pending-abort cleanup');
+handoff('D', 'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted', 'section_L', 'If session cleanup remains pending');
 const batches = [...emittedControls.values()].find(control => control.record.section === 'B' && control.record.text === 'Each batch of required parts');
 edge(batches.done, 'section_E', 'All required parts uploaded and creator completes', true);
 const missingParts = [...emittedControls.values()].find(control => control.record.section === 'C' && control.record.text === 'Each missing part');
@@ -286,9 +288,9 @@ const header = `# Complete master video upload flowchart
 
 One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
-Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
+Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. Generated control labels use Result, Run, Done, Skip and Joined; source conditions and branch labels remain intact. A loop's Done edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), and finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract). Original findings 7–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), and finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract). Original finding 8 remains open. This documents intended behavior; the upload pipeline is not implemented yet.
 
 This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
@@ -346,7 +348,7 @@ ${report}
 
 Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. **${groupedSteps.size} ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), and finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract). Original findings 7–8 remain open.
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), and finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract). Original finding 8 remains open.
 
 Verify with \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check\`.
 

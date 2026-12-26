@@ -74,24 +74,36 @@ flowchart TD
     Object --> Result
     Prefix --> Result
     Result -->|Confirmed absent| Kind{"Is this a prefix intent?"}
-    Kind -->|No| Done["Finish under cleanup fence<br/>Clear cleanup_pending only after all target intents finish"]
+    Kind -->|No| Finish["Finish exact intent under current cleanup fence<br/>Resolve unknown completion on primary"]
     Kind -->|Yes| Proof{"Confirmed writer closure, settled writes and post-proof full empty scan?"}
     Proof -->|Yes| Check["Recheck abandoned/non-active target and scan evidence revision<br/>Commit under current cleanup lease/version"]
     Check --> Commit{"Completion commit confirmed?"}
-    Commit -->|Yes| Done
+    Commit -->|Yes| Aggregate
     Commit -->|No or unknown| Resolve["Resolve on primary before reporting completion"]
     Resolve --> Resolved{"Authoritative completion confirmed?"}
-    Resolved -->|Yes| Done
+    Resolved -->|Yes| Aggregate
     Resolved -->|No or unresolved| Retry
     Proof -->|No or unknown| Retry
     Result -->|Still present or unknown| Retry["Retain intent, last outcome and bounded backoff"]
+    Finish --> Finished{"Exact intent completion confirmed?"}
+    Finished -->|Yes| Aggregate["Run guarded session completion check<br/>Serialize with intent creation and discovery updates"]
+    Finished -->|No or unresolved| Retry
+    Aggregate --> Complete{"All required session intents finished, discovery settled<br/>and no unresolved operation can add targets?"}
+    Complete -->|Yes; current state is CANCEL_PENDING or EXPIRE_PENDING| Done["Atomically commit ABORTED or EXPIRED and clear cleanup_pending<br/>Resolve unknown finalization before reporting completion"]
+    Complete -->|No or unknown| Pending["Keep accepted pending state and cleanup_pending=true<br/>Retain durable reconciliation"]
+    Complete -->|Other lifecycle state| PreserveState["Update only the owner's cleanup summary from the full aggregate<br/>Preserve active/newer state and FAILED; never republish or reset"]
+    Sessions["Independent L3 pass over CANCEL_PENDING/EXPIRE_PENDING sessions<br/>Runs even when no unfinished intent is due"] --> Aggregate
 ```
 
 Intents include initialization orphans, cancellation, expiration, failed originals, and abandoned processing outputs. Persist intent atomically with the associated state change **before** destructive storage operations. If the database commit response is lost, reread and confirm the intent before acting. Deduplicate by operation and exact target; persist provider, bucket and key/prefix plus UploadId, object version when applicable, or attempt identity.
 
 Every prefix retry uses L2's completion contract; this generic path cannot close a prefix intent merely because it currently appears empty. Missing or conflicting closure/settlement proof retains its durable schedule and history even after all currently visible objects are deleted. Resolve the final database outcome before marking it finished or clearing aggregates. The ABORT_MULTIPART and DELETE_OBJECT eligibility/absence rules remain unchanged.
 
-Cancellation becomes ABORTED and expiration becomes EXPIRED after confirmed cleanup. Invalid media remains FAILED while cleanup is pending or complete; cleanup never republishes it. An unknown result or timeout is never proof of deletion. This addresses earlier review concern 4; original audit finding 4 additionally requires the writer-settlement gate above.
+The [session cleanup completion contract](README.md#session-cleanup-completion-contract) governs every aggregate update. Cancellation becomes ABORTED and expiration becomes EXPIRED only after every required session intent is durably finished, retained historical discovery is settled and no unresolved operation can add another cleanup target. Until then keep the accepted pending state and `cleanup_pending=true`, even after the canonical multipart upload is gone. Other lifecycle states are preserved while their own cleanup summary reflects the full aggregate: invalid media remains FAILED and active/newer attempts are never reset. Unknown results/timeouts do not prove deletion. This addresses earlier review concern 4 and original finding 7; original finding 4 additionally requires the writer-settlement gate above.
+
+Use short parent-first serialized transactions for intent/discovery updates and final session checks, alongside each child's independent ownership fence. Intent completion and aggregate completion are distinct: an exact intent can finish without the session finishing. A historical record's cleanup lease grants no authority to reset an active/newer initialization attempt. The finalizer rechecks current pending state and accepted target, then commits the terminal state and cleared flag together. Resolve an unknown finalization on the primary; never report completion from a stale scan or unconfirmed commit.
+
+Each scheduled L3 pass also scans pending cancellation/expiration sessions independently of due intents. Reevaluate the full required intent/discovery set after progress, including when the last unresolved discovery settles without producing another intent. This adds no scheduler or work queue. Missing proof can keep a session pending indefinitely; existing bounded retries and operator review retain responsibility.
 
 ### Discover abandoned initialization uploads
 
@@ -110,6 +122,8 @@ flowchart TD
 This job handles old initialization attempt A even while current attempt B has an active lease or is UPLOADING. An active **parent** does not protect an irreversibly abandoned **historical target** from cleanup; another owner of the same non-abandoned attempt does. Discovery and cleanup have their own ownership fences and never claim the parent's initialization lease.
 
 A single empty listing or completion of all currently known intents does not settle an unresolved CreateMultipartUpload request: its UploadId might appear later. Keep the historical record and repeat discovery until terminal evidence or a documented provider/lifecycle guarantee settles that uncertainty. A retry must not erase A's discovery work. Storage lifecycle housekeeping remains the final safety net. Do not report all initialization cleanup complete while such discovery remains unresolved.
+
+Discovery updates participate in parent-first serialization while retaining their own fence and writing only historical records. L3's separate session finalizer observes that progress; it may finalize only an expected CANCEL_PENDING/EXPIRE_PENDING parent after the complete aggregate check. Settling discovery alone never resets an active parent or clears the session flag.
 
 ## L4. Run storage and record maintenance
 

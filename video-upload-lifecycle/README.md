@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup, completion-repair and isolated-media-execution updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup, completion-repair, isolated-media-execution and session-cleanup-completion updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
 
 ## Lifecycle overview
 
@@ -23,7 +23,7 @@ flowchart TB
         B -. Interrupted .-> C
         C -->|Matching file and active session| B
         B -. Cancellation or expiration .-> D
-        D -->|Abort confirmed| EndUpload
+        D -->|Session cleanup completion committed| EndUpload
         E -. Reopening confirmed for repair .-> B
     end
 
@@ -55,7 +55,7 @@ flowchart TB
     K -. Initialization recovered .-> B
     K -. Completed object recovered .-> F
     L -. Worker recovery retry due .-> F
-    D -. Pending abort cleanup .-> L
+    D -. Pending session cleanup or discovery .-> L
 ```
 
 ## How to read the background processes
@@ -93,6 +93,7 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 - Multipart ETags are opaque identifiers. The worker computes the canonical full-object SHA-256; ffprobe separately checks media structure. A resume fingerprint only catches accidental file mismatches.
 - Completion recovery uses immutable manifest generations, independent ownership versions, fenced call admission and a proof-based reopening gate. Lease expiry does not cancel a storage request already issued. Internal operator review preserves COMPLETING and objects; it adds no public route or status field.
 - Cleanup intents carry their operation and exact target, are saved before destructive storage work, and remain pending after an unknown result.
+- Cancellation and expiration use the [session cleanup completion contract](#session-cleanup-completion-contract): an exact abort finishes one intent; the pending session becomes terminal only when every required intent and historical discovery is conclusively complete.
 - Private storage, access checks, idempotency, and guarded state transitions still apply when a diagram calls another subprocess. Each subprocess has only the participants it needs.
 - Poster and thumbnail generation in H describes processing artifacts; it does not require multiple post-level thumbnails. The post-level thumbnail limit is a separate content rule.
 
@@ -129,6 +130,49 @@ These are implementation acceptance scenarios, not claims that runtime tests alr
 | K's lease expires while it inspects storage; another owner claims | K cannot promote, mark retryable, release the newer lease or authorize abandonment. Renew conditionally before expiry or stop and reread. |
 | Identity-save acknowledgment is lost, including a still-running save | Resolve the transaction on the primary. A committed current UPLOADING identity is returned; unconfirmed absence never authorizes abort. |
 | A cleanup/discovery job runs while B initializes or uploads | Only A's irreversibly abandoned exact targets and historical records change. Completing cleanup never marks B retryable or clears B's work. |
+
+## Session cleanup completion contract
+
+This contract addresses original finding **7** across D and L3. It defines logical persistence and completion rules for the proposed pipeline; it adds no running cleanup job, migration, public field, endpoint or status. The accepted cancellation/expiration target remains immutable while cleanup runs.
+
+### Scope the aggregate to its owning session
+
+Cleanup intents and retained initialization/discovery history must retain their owning upload-session identity as well as each exact immutable target and historical attempt identity. The session aggregate covers all required cleanup for that session, including abandoned initialization attempts from before its current multipart upload. Other sessions and active/referenced media are outside destructive cleanup eligibility. An eligible historical target can be cleaned while a newer attempt is active, without changing the newer attempt's lifecycle state.
+
+`cleanup_pending` is a summary, not a work queue or evidence of storage absence. Pending intents and unresolved discovery retain their durable schedules and history. An empty set of unfinished known intents does not prove completion when an older create call can still reveal another UploadId. The existing initialization-discovery evidence requirements apply; neither elapsed time nor lifecycle configuration without conclusive evidence supplies missing proof.
+
+### Use one guarded completion rule
+
+Both the synchronous D path and L3 use the same session-completion operation. A session is complete only when **every required exact-target intent is durably finished, every relevant historical discovery is conclusively settled, and no unresolved operation can introduce another cleanup target**. Intent completion still requires its operation-specific eligibility and absence evidence, including the post-settlement inventory proof for a prefix. Uncertain evidence makes the aggregate incomplete.
+
+Serialize child intent creation/completion, relevant discovery/late-observation updates and the final session check by locking the owning session row first in each short database transaction. Then check the child identity/version/owner, database-time unexpired lease and operation-specific evidence where applicable. Historical discovery keeps its independent fence; the parent serialization lock grants no initialization or cleanup ownership. Never hold these transactions across storage calls.
+
+The finalizer rereads current session state and the complete relevant intent/discovery set under that lock. It never relies on an earlier selection, an unchecked count or a stale snapshot. If complete, atomically change CANCEL_PENDING to ABORTED or EXPIRE_PENDING to EXPIRED and clear `cleanup_pending`. Otherwise preserve the accepted pending state and `cleanup_pending=true`. For an owner in another lifecycle state, update only its own cleanup summary when the full aggregate is confirmed; FAILED stays FAILED and an active/newer attempt's lifecycle is unchanged. Finishing one intent may commit while the session remains pending. The terminal finalizer requires the expected current pending state and accepted target; historical cleanup cannot reset the parent or republish media.
+
+Resolve unknown intent/finalization commits by serialized primary reread before reporting completion or repeating state changes. A stale cleanup owner cannot finish from an earlier absence observation. Only a confirmed ABORTED commit permits the creator-facing “upload cancelled” result. After confirmed cancellation acceptance, remaining work or unresolved finalization retains “cancellation accepted.” Repeated requests return the accepted pending/terminal result without changing an expiration target or duplicating cleanup work.
+
+### Revisit pending sessions independently of due intents
+
+L3's scheduled pass also rechecks CANCEL_PENDING and EXPIRE_PENDING sessions through the same guarded operation, even when no unfinished intent is due. This lets settled discovery finish a session without requiring another abort or a new scheduler/service. The intent loop and discovery job keep their existing independent ownership; discovery writes its own history, and only the session finalizer performs the pending-to-terminal transition.
+
+Outstanding storage/DB uncertainty keeps the session pending indefinitely with bounded work, durable backoff and operator visibility. Operator review, a retry cap, an empty listing or completion of only the current multipart abort cannot clear the aggregate. Prefix writer-settlement rules and local sandbox/workspace cleanup remain separate requirements.
+
+### Required session-cleanup scenarios
+
+These are future runtime acceptance requirements. Documentation checks do not execute storage or database races.
+
+| Scenario | Required outcome |
+| --- | --- |
+| Current abort is the only required cleanup; absence and commit confirmed | Finish its exact intent, reach ABORTED or EXPIRED through the guarded aggregate check, and clear the flag atomically with that terminal update. |
+| Current multipart is absent but another session intent is unfinished or UNKNOWN | Finish only the confirmed intent; retain CANCEL_PENDING/EXPIRE_PENDING and `cleanup_pending=true`. |
+| All known intents finished but an abandoned initialization create/discovery is unresolved | Keep the aggregate pending; retain discovery and incorporate any late UploadId as exact cleanup work. |
+| Discovery finally settles with no unfinished/due intent | L3's independent pending-session check commits the terminal outcome; no synthetic intent or extra abort is needed. |
+| Intent creation or late discovery races with finalization | Parent serialization orders the transactions; unresolved discovery or newly required work prevents an incomplete session from becoming terminal. |
+| Cleaners compete, a cleanup lease expires, or a stale observation arrives | Only a current fenced completion can finish an exact intent; no earlier selection or count permits clearing the session flag. |
+| Intent/finalization commits but its response is lost | Primary resolution preserves the committed result; no speculative terminal response, duplicate state transition or loss of pending work. |
+| Historical cleanup runs while a newer attempt is active, or media is FAILED | Historical records may progress under their own fences; the owner's summary clears only on complete aggregate proof, while active/newer lifecycle state and FAILED are preserved. |
+| Cancellation is repeated while pending or after completion | Return the accepted state without duplicating work or changing an expiration target; report cancellation complete only after confirmed ABORTED. |
+| Prefix is empty but its writer-settlement proof is missing | Its intent and owning aggregate stay unfinished; the generic session gate cannot bypass L2's proof requirements. |
 
 ## Worker failure and delivery policy
 
@@ -471,7 +515,7 @@ These are future runtime acceptance requirements; documentation checks do not ex
 
 Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
 
-Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Finding **6** is addressed by the [isolated media execution contract](#isolated-media-execution-contract) and the G/H coordinator/sandbox boundary. Original findings **7–8 remain open**: cancellation cleanup completion rules and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
+Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Finding **6** is addressed by the [isolated media execution contract](#isolated-media-execution-contract) and the G/H coordinator/sandbox boundary. Finding **7** is addressed by the [session cleanup completion contract](#session-cleanup-completion-contract) and the shared D/L3 aggregate gate, including unresolved historical discovery. Original finding **8 remains open**: draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close that later finding.
 
 ## Review concerns and resolutions
 

@@ -214,6 +214,7 @@ sequenceDiagram
     end
 
     Note over C,S: D. Cancel or expire upload — independent terminal paths
+    Note over A,D: Session gate: all intents done, discovery settled, no late targets<br/>Serialize on parent; only then terminal and cleanup_pending=false<br/>Else pending, cleanup_pending=true; resolve unknown commits on primary
 
     opt Creator requests cancellation
         C->>A: DELETE /uploads/{uploadId}
@@ -223,14 +224,14 @@ sequenceDiagram
 
         alt Transition accepted
             D-->>A: Session reserved for cancellation
-            A->>S: Abort exact UploadId
+            A->>S: Abort exact UploadId under confirmed cleanup claim
             S-->>A: Abort response
             A->>S: Inspect exact multipart UploadId
 
             alt CONFIRMED_NOT_FOUND
                 S-->>A: Multipart upload definitively absent
-                A->>D: Mark ABORTED, finish cleanup intent<br/>and cleanup_pending = false
-                A-->>C: Upload cancelled
+                A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate for ABORTED
+                A-->>C: Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted
             else VERIFIED_EXISTS
                 S-->>A: Multipart upload still exists
                 A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
@@ -244,8 +245,8 @@ sequenceDiagram
         else Session is COMPLETING or UPLOADED
             D-->>A: Cancellation rejected
             A-->>C: 409 Upload can no longer be cancelled
-        else Session already terminal
-            D-->>A: Existing terminal state
+        else Session already pending or terminal
+            D-->>A: Existing accepted state; preserve terminal target
             A-->>C: Return existing result
         end
 
@@ -262,13 +263,13 @@ sequenceDiagram
 
             alt Transition accepted
                 D-->>A: Session reserved for expiration
-                A->>S: Abort exact UploadId
+                A->>S: Abort exact UploadId under confirmed cleanup claim
                 S-->>A: Abort result
                 A->>S: Inspect exact multipart UploadId
 
                 alt CONFIRMED_NOT_FOUND
                     S-->>A: Multipart upload definitively absent
-                    A->>D: Mark EXPIRED, finish cleanup intent<br/>and cleanup_pending = false
+                    A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate for EXPIRED
                 else VERIFIED_EXISTS
                     S-->>A: Multipart upload still exists
                     A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
@@ -834,8 +835,8 @@ sequenceDiagram
             end
             S-->>A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN
             alt CONFIRMED_NOT_FOUND and prefix post-settlement scan proven when applicable
-                A->>D: Finish intent using cleanup lease<br/>Clear cleanup_pending only when all target intents finished
-                Note right of D: Cancellation becomes ABORTED, expiration becomes EXPIRED<br/>Invalid media stays FAILED, cleanup does not republish or recover it
+                A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate
+                Note right of D: Only complete session gate permits ABORTED or EXPIRED<br/>Other states stay unchanged; cleanup never republishes media
             else Storage unresolved or prefix settlement proof missing
                 A->>D: Retain intent with bounded backoff and last outcome<br/>Do not treat timeout or unknown result as deletion
             end
@@ -846,6 +847,7 @@ sequenceDiagram
     A->>S: List all multipart pages for exact abandoned keys; include late UploadIds
     S-->>A: Exact orphan UploadIds, confirmed absence, or UNKNOWN
     A->>D: Discovery-fenced: confirm abandonment, save exact abort intents<br/>No parent reset; retain while old creates may finish
+    A->>D: Scheduled pending-session recheck, even with no due intents;<br/>apply session gate after discovery progress
 
     S->>S: Lifecycle rule aborts old incomplete multipart uploads
     Note over S: Final safety net for orphaned<br/>multipart uploads
