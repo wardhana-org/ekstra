@@ -4,6 +4,8 @@
 
 **Trigger:** Scheduled recovery and maintenance. L1–L4 are independent jobs. Cleanup intent, operation and exact target are durable; a boolean cleanup_pending flag alone is not the work queue.
 
+The [draft and media association contract](README.md#draft-and-media-association-contract) retains detached/replaced media and assets from deleted drafts as private platform inventory. A missing content association alone does not authorize deleting media or its active output prefix, cancel an upload, or change any ownership fence. Existing invalid-source, explicit-cancellation and abandoned-attempt cleanup still apply to their exact eligible targets and require their existing proof. This update adds no orphan-media collector or retention expiry; media referenced by another draft remains protected.
+
 ## L1. Recover expired processing leases
 
 ```mermaid

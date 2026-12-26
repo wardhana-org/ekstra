@@ -2,16 +2,16 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup, completion-repair, isolated-media-execution and session-cleanup-completion updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and all eight later audit findings are addressed at the specification level, including draft creation and media association before publication. The upload pipeline remains unimplemented; these resolutions still require implementation and runtime validation.
 
 ## Lifecycle overview
 
 ```mermaid
 flowchart TB
-    Start(["Creator selects a video"])
+    Start(["Creator starts or resumes a video draft"])
 
     subgraph Upload["Upload the original video"]
-        A["A. Initialize upload"]
+        A["A. Create/reuse draft<br/>Reserve upload and attach PRIMARY"]
         B["B. Upload parts"]
         C["C. Resume interrupted upload"]
         D["D. Cancel or expire upload"]
@@ -31,8 +31,8 @@ flowchart TB
         F["F. Dispatch processing job"]
         G["G. Claim and inspect"]
         H["H. Generate outputs"]
-        Ready["Media READY<br/>Creator reviews video"]
-        J["J. Validate and publish content"]
+        Ready["Media READY<br/>Creator reviews current draft"]
+        J["J. Validate current attachments<br/>and publish content"]
         Published(["Content PUBLISHED"])
 
         F -->|Message delivered| G
@@ -71,7 +71,7 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 
 | Process | Detailed diagrams |
 | --- | --- |
-| A | [Initialize upload: A1–A5](a-initialize-upload.md) |
+| A | [Create/reuse draft, then initialize upload: A0–A5](a-initialize-upload.md) |
 | B | [Request URLs and upload parts: B1–B2](b-upload-parts.md) |
 | C | [Resume an interrupted upload: C1–C3](c-resume-upload.md) |
 | D | [Cancel or expire: D1–D3](d-cancel-or-expire.md) |
@@ -96,6 +96,77 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 - Cancellation and expiration use the [session cleanup completion contract](#session-cleanup-completion-contract): an exact abort finishes one intent; the pending session becomes terminal only when every required intent and historical discovery is conclusively complete.
 - Private storage, access checks, idempotency, and guarded state transitions still apply when a diagram calls another subprocess. Each subprocess has only the participants it needs.
 - Poster and thumbnail generation in H describes processing artifacts; it does not require multiple post-level thumbnails. The post-level thumbnail limit is a separate content rule.
+- A draft, its media and their association are distinct records. The [draft and media association contract](#draft-and-media-association-contract) makes the current required PRIMARY video explicit; media READY never publishes a draft or restores a removed association.
+
+## Draft and media association contract
+
+This contract addresses original finding **8**. It adds the missing draft-to-media path to the proposed video workflow. The commands below are proposed interfaces, not implemented routes; this documentation adds no migration, content editor, media-library UI, service or deployment. Separate audio/image workflows and published-content editing/deletion remain outside this update.
+
+### Distinguish the post, file and association
+
+| Existing record | Responsibility and source |
+| --- | --- |
+| `contents` | Post identity, platform, title/slug, publication state and optimistic `version`; see [content schema](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L1). |
+| `media_assets` | Platform-owned file, processing state and verified media metadata; see [media schema](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L66). |
+| `content_assets` | Explicit content/media association with role and required flag; composite foreign keys enforce the same platform, and each content/media pair is unique; see [association schema](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L132). |
+
+The [PRIMARY index](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L343) permits at most one PRIMARY per post. Publication must additionally require that one exists, has `is_required=true`, and references a VIDEO. An empty attachment set cannot pass a universal “all media ready” check. Generated poster/thumbnail files remain processing artifacts; they do not automatically create post-level COVER/THUMBNAIL associations or change their existing limits.
+
+For example, draft **101** is a `contents` row; video **804** is a `media_assets` row; their `content_assets` row assigns video 804 as draft 101's required PRIMARY. Processing can change 804 from PROCESSING to READY while 101 remains DRAFT. Publishing 101 reads its current association, which may have changed since 804 started processing. These IDs are illustrative.
+
+### Proposed draft and attachment commands
+
+| Command | Required identity and result |
+| --- | --- |
+| `POST /platforms/{platformId}/content` | Authenticate platform editing permission; idempotently create a VIDEO DRAFT. Return confirmed content ID, status and content version. |
+| Existing proposed `POST /platforms/{platformId}/uploads` | Add `contentId` and `expectedContentVersion` alongside file inputs and the upload idempotency key. A new reservation atomically creates media/upload records and assigns the new media as required PRIMARY. Return the reservation's resulting content version with its existing upload/media identities. |
+| `PUT /content/{contentId}/assets/primary` | Supply `expectedContentVersion` and `mediaId`; assign a retained READY VIDEO from the same platform, or use `mediaId=null` to remove PRIMARY. Return the confirmed current content version. |
+| Existing proposed `POST /content/{contentId}/publish` | Supply `expectedContentVersion`; validate the current draft, associations, required media and access rules transactionally before publication. |
+
+Create a new draft once per compose operation; reuse an existing authorized DRAFT for later uploads. The initial title is “Untitled video” and the initial slug is `video-{contentId}`; resolve any platform-slug collision with a server-generated suffix under the existing unique constraint before commit. Final title/metadata and access settings can be edited before publication. Draft creation grants no public access and does not silently choose a public access policy. Full content-editor request schemas remain separate work.
+
+Draft creation uses durable idempotency identity scoped to platform, operation and key, with a normalized request hash and retained original content identity. Matching retries return the same record; different inputs with the same key return 409. A deleted draft remains a deleted result on replay, never a new draft. Reauthorize current platform access on every request, including replay. This ledger is a logical persistence requirement, not a claim that an idempotency table or draft API already exists.
+
+Include `contentId` and the original `expectedContentVersion` in the upload request hash. Authenticate and resolve an existing reservation before applying a new attachment precondition: matching replays return their original IDs/outcome and current upload state without reattaching media, repeating a content-version increment or overwriting later edits. Return a reservation's historical resulting content version as such; editors must reload the current draft before a new mutation. A changed request with the same key remains 409. Initialization recovery changes attempts for the same media/upload identity and never modifies content associations.
+
+### Make attachment and publication transactions agree
+
+For a new upload reservation, lock the target content row, check its platform, VIDEO/DRAFT state, editing permission and expected version, then create media/upload records and the required PRIMARY association in the same transaction. Replace a prior PRIMARY link transactionally and increment `contents.version` once. Database role/uniqueness constraints remain authoritative. Rejected permission, state, version or role checks commit no new reservation/association and issue no storage call. Commit before S3 initialization; a later storage failure leaves the draft attached to that reserved media with its existing recoverable/failed upload outcome.
+
+Explicit assignment/removal uses the same DRAFT/version guard. A retained asset must be READY, VIDEO, from the same platform and free of deletion/cleanup eligibility that prevents use; platform editing permission authorizes reuse, not a supplied media ID or uploader equality alone. A conflicting existing role binding is rejected rather than silently reassigned. Actual attachment changes advance the content version; an unchanged assignment/removal with the current version returns the existing result. Replacing PRIMARY takes effect immediately. The old media is retained, and publication waits for the new required video to become READY. Metadata/access changes must participate in the same version discipline.
+
+All content/association mutations, DRAFT deletion and publication serialize on the content row, then lock referenced media in stable ID order as needed. New reservations take that content lock before mutating media/upload records. Processing and initialization-recovery transactions never acquire a content lock after their own media/upload locks; they never attach media or change post state. Keep transactions short and free of storage/tool calls. Preserve the existing independent upload, worker and cleanup fences.
+
+Publication rechecks permission, expected content version and current DRAFT state under that lock. Validate the current required PRIMARY VIDEO and every required asset's READY/usable state while holding the media locks; all associations must match the content's platform. Check current metadata and an explicit valid access policy. Then atomically write PUBLISHED, `published_at` and the next content version. Already-PUBLISHED replay returns its existing publication result without rewriting its timestamp/version; reauthorize it, and reject a different supplied version that is not the completed transition's predecessor/current version. Other non-DRAFT states are not new publication candidates. Missing/deleted drafts cannot be recreated by publication.
+
+Missing resources retain not-found behavior; denied permission is 401/403. Stale content version, noneditable state, missing/conflicting PRIMARY or unusable/unready required media is 409; invalid metadata/access policy retains 422. Close rejected transactions before responding. Resolve unknown creation/reservation/attachment/publication commits through serialized primary rereads and their retained identity/version before reporting success or retrying. If newer state prevents confirming the attempted mutation, return the current conflict/pending outcome rather than replaying a write over it. An unresolved creation/reservation cannot authorize a downstream storage call.
+
+### Retain detached media without resurrecting drafts
+
+Deleting a DRAFT is a guarded, version-checked content operation serialized with attachment and publication. It removes the draft's associations while retaining media and storage; the [existing content foreign-key cascade](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L143) removes links, not the referenced media. If publication wins the race, DRAFT deletion is rejected; if deletion wins, reservation/publication cannot use that missing draft. The broader deletion API and published-content lifecycle are not specified here.
+
+Removing/replacing an association or deleting its draft does not automatically cancel an already reserved upload, stop processing or delete media. Such uploads can finish into private platform inventory under their existing identities, permissions and fences. Workers never recreate content, restore an old PRIMARY or publish a post. A READY notification is media state; the editor reloads the current draft/association before offering publication. Reuse across drafts is allowed, so deleting one draft cannot delete media used by another.
+
+Detached assets remain private platform inventory and count toward applicable storage quotas; reuse does not create another upload/job. This policy adds no media-library UI/service, expiry timer, automatic orphan collector or general media-deletion command. D still governs explicit upload cancellation. Invalid-source cleanup, abandoned-attempt prefix cleanup and their eligibility/proof requirements remain unchanged; unreferenced READY media alone is not an abandoned processing prefix or deletion authorization. Missing draft associations never bypass active/reference checks or writer-settlement proof.
+
+### Required draft and publication scenarios
+
+These are future runtime acceptance requirements; documentation checks do not execute the APIs, constraints or races.
+
+| Scenario | Required outcome |
+| --- | --- |
+| New draft, upload reservation, processing and publication succeed | One VIDEO draft, one media/upload reservation and one required PRIMARY; media reaches READY independently, then current-draft publication commits once. |
+| Draft/reservation response is lost; matching request is retried | Resolve/reuse original identities; no duplicate draft, media, upload, association or version increment. Conflicting key reuse is 409. |
+| Old upload request is replayed after replacement/removal or draft deletion | Preserve the old reservation/result without restoring the link, overwriting newer versions or recreating a draft. |
+| Cross-platform, unauthorized, wrong-kind or conflicting-role asset is supplied | Reject before association/storage side effects; preserve existing PRIMARY and authoritative uniqueness constraints. |
+| Primary is missing, replacement is processing/FAILED, or a required asset is unusable | Publication is 409 even if a formerly attached video is READY; an empty required set never passes. |
+| Access policy is absent/invalid or other publication metadata is invalid | Keep DRAFT and return 422; READY and placeholder draft defaults do not grant public access. |
+| Two editors replace media, or stale metadata/access edits arrive | Content-row/version guards permit only the current edit; no lost update or duplicate PRIMARY. |
+| Replacement races with publication | Serialize on content; publish only the validated current version/association, or reject the stale operation. |
+| Draft deletion races with reservation/publication | Deletion first prevents new use; reservation first may leave retained detached media; publication first prevents DRAFT deletion. Stale versions do not bypass these guards. |
+| Processing/initialization recovery completes after detachment/deletion | Update only media/upload state; never recreate the draft, restore links or publish content. |
+| A READY asset is reused by two drafts and one is deleted | Keep the media and the other association, preserve private inventory/quota accounting, and create no new processing job. |
+| Publication/attachment commit is unknown or publication is repeated | Resolve on primary; no speculative success or overwriting a newer edit. Confirmed publication replay preserves its original timestamp/version. |
 
 ## Initialization ownership and history
 
@@ -515,7 +586,7 @@ These are future runtime acceptance requirements; documentation checks do not ex
 
 Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
 
-Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Finding **6** is addressed by the [isolated media execution contract](#isolated-media-execution-contract) and the G/H coordinator/sandbox boundary. Finding **7** is addressed by the [session cleanup completion contract](#session-cleanup-completion-contract) and the shared D/L3 aggregate gate, including unresolved historical discovery. Original finding **8 remains open**: draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close that later finding.
+Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Finding **6** is addressed by the [isolated media execution contract](#isolated-media-execution-contract) and the G/H coordinator/sandbox boundary. Finding **7** is addressed by the [session cleanup completion contract](#session-cleanup-completion-contract) and the shared D/L3 aggregate gate, including unresolved historical discovery. Finding **8** is addressed by the [draft and media association contract](#draft-and-media-association-contract), A0/reservation and J's current-association publication checks. All eight original findings are addressed at the specification level; the pipeline remains unimplemented and requires runtime validation. Preserve these original finding numbers. The four resolutions below refer to an earlier review.
 
 ## Review concerns and resolutions
 

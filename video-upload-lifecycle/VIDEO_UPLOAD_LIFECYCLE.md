@@ -30,8 +30,13 @@ sequenceDiagram
 
     Note over C,S: A. Initialize upload
 
+    C->>A: POST /platforms/{platformId}/content; idempotency key
+    A->>D: Authorized idempotent VIDEO DRAFT creation/replay
+    D-->>A: Content ID/state/version or error
+    A-->>C: Draft identity; stop if not editable
+    Note over A,D: Draft edits require current version; detachment/deletion retain media<br/>Workers never restore links or publish
     C->>A: POST /platforms/{platformId}/uploads
-    Note right of C: Filename, size, type,<br/>resume fingerprint inputs,<br/>idempotency key
+    Note right of C: Filename, size, type, resume fingerprint inputs,<br/>contentId, expectedContentVersion, upload idempotency key
 
     A->>A: Authenticate creator session
     A->>D: Load platform ownership and permissions
@@ -40,18 +45,18 @@ sequenceDiagram
     alt Authentication or authorization fails
         A-->>C: 401 or 403
     else Creator authorized
-        A->>A: Validate file type, size, and quota
+        A->>A: Validate file type/size; charge quota only for a new reservation
 
         alt Invalid file or quota exceeded
             A-->>C: 413 or 422
         else Request valid
             A->>A: Hash initialization request
-            A->>D: Reserve/load initialization in guarded transaction
+            A->>D: Reserve/load; new: lock authorized VIDEO DRAFT/version;<br/>replay never restores links
             Note right of D: Unique platform ID<br/>+ idempotency key<br/>+ request hash
 
-            alt Same key used for different request
-                D-->>A: Conflicting request hash
-                A-->>C: 409 Idempotency conflict
+            alt Idempotency or new-draft preconditions rejected
+                D-->>A: Request/hash, permission, draft or version conflict
+                A-->>C: 409 conflict, 404 missing draft or 403 denied
             else Existing usable or completed session
                 D-->>A: Existing upload and current state
                 A-->>C: Existing session or terminal result
@@ -63,7 +68,7 @@ sequenceDiagram
                 A->>A: Generate unique initialization attempt ID
                 A->>A: Build attempt-specific private object key
                 Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
-                A->>D: Commit: abandon old ID, create ID/key,<br/>switch parent, increment version, assign lease
+                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: media/upload, required PRIMARY, next content version
                 D-->>A: Committed attempt ID/key, init version, owner and expiry
                 Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
                 Note over A,D: Close transactions before replies/storage<br/>Unknown commit: reread; no storage without confirmed claim
@@ -86,7 +91,7 @@ sequenceDiagram
 
                     alt Database acknowledges update
                         D-->>A: Session UPLOADING
-                        A-->>C: Upload ID, part size, expiry
+                        A-->>C: Upload/media IDs, reserved content version, part size/expiry
                     else Initialization save rejected by fencing
                         A->>D: Save late UploadId in history<br/>If abandoned, save exact ABORT_MULTIPART intent
                         Note over A,S: No abort of active attempts; no parent reset<br/>Unknown save: reconcile
@@ -97,7 +102,7 @@ sequenceDiagram
 
                         alt Exact UploadId saved for current UPLOADING attempt
                             D-->>A: Session UPLOADING
-                            A-->>C: Upload ID, part size, expiry
+                            A-->>C: Upload/media IDs, reserved content version, part size/expiry
                         else Obsolete attempt or another active owner
                             A->>D: Save history; cleanup only if abandoned<br/>No parent overwrite/active-attempt abort
                             A-->>C: 202 Initialization pending
@@ -609,19 +614,19 @@ sequenceDiagram
     Note over C,D: J. Creator reviews and publishes content
 
     opt Creator requests publication
-        C->>A: POST /content/{contentId}/publish
+        C->>A: POST /content/{contentId}/publish; expectedContentVersion
         A->>A: Authenticate creator
-        A->>D: Load platform permission and content state
-        D-->>A: Ownership, role, media and access rules
+        A->>D: In short transaction: authorize, lock content/version<br/>and current referenced media in stable ID order
+        D-->>A: Current PRIMARY VIDEO, required asset states and access rules
 
         alt Creator lacks publishing permission
             A-->>C: 403 Forbidden
-        else Media is not READY
-            A-->>C: 409 Media is not ready
-        else Content metadata or access rules invalid
+        else Non-replay: stale/non-DRAFT, invalid PRIMARY or required media unusable/not READY
+            A-->>C: 409 Publication state conflict; 404 if draft missing
+        else Non-replay: content metadata or access rules invalid
             A-->>C: 422 Publication requirements not met
-        else Publication valid
-            A->>D: Guarded transition DRAFT to PUBLISHED
+        else Publication valid, or matching already-PUBLISHED replay
+            A->>D: Commit PUBLISHED, published_at and next content version;<br/>replay keeps result; resolve commit before success
             D-->>A: Content PUBLISHED
             A-->>C: Content published
         end

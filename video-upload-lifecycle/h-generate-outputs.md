@@ -70,6 +70,8 @@ flowchart TD
 
 The serialized reread must resolve the earlier transaction before interpreting an absent READY state as rollback. Match the durable active prefix and metadata to determine what committed; a later terminal version is an obsolete-delivery result, not authority to publish an old prefix. Retry the finalization write idempotently while still authorized, without rerunning transcoding. An expired or replaced lease cannot be revived by reconnecting. Unknown outcomes never permit deleting candidate outputs.
 
+READY finalization changes media/processing records only. Under the [draft and media association contract](README.md#draft-and-media-association-contract), detaching/replacing a video or deleting its draft does not automatically stop an already reserved upload/attempt. It may finish into private platform inventory and still counts toward applicable storage quotas. No worker/recovery callback acquires content ownership, creates a draft, restores PRIMARY or publishes content. J reloads the current draft/version/association before any publication; a READY notification alone grants no such authority.
+
 ## H4. Resolve processing failures
 
 ```mermaid
