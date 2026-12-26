@@ -15,7 +15,8 @@ sequenceDiagram
     participant S as S3 Storage
     participant O as Outbox Dispatcher
     participant Q as RabbitMQ
-    participant W as FFmpeg Worker
+    participant W as Trusted Worker Coordinator
+    participant P as Isolated Media Tools
 
     Note over A,S: Storage lookups return FOUND or VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN<br/>UNKNOWN never proves absence or authorizes deletion
 
@@ -445,16 +446,17 @@ sequenceDiagram
     Note over Q,W: G. Deliver and claim processing job
 
     Q->>W: Deliver processing message
-    Note over W,Q: One delivery coordinator settles once; renewal only signals cancellation<br/>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets
+    Note over W,Q: One delivery coordinator settles once; renewal only signals cancellation<br/>Manual ACK; prefetch equals concurrency; timeout covers admission/attempt/handoff budgets
     Note over W,D: Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br/>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br/>Only a successful new claim increments the shared G/H/L attempt count
     Note over W,D: Required operations stop their stage on error and use H4; never run dependent steps<br/>Progress/closure reporting optional; checksum/source metadata and terminal writes required<br/>Unknown commits: bounded serialized primary resolution before repeating writes
     Note over W,Q: Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br/>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br/>Channel loss requeues unacked deliveries; cancellation alone does not
 
-    W->>D: Claim due job below shared attempt limit; create attempt atomically
+    W->>W: Reserve enforced sandbox capacity; unavailable admission uses unclaimed handoff
+    W->>D: If admitted, claim due job below shared attempt limit; create attempt atomically
     D-->>W: Confirmed claim/state after bounded resolution, or unresolved
 
-    alt Claim unresolved or database unavailable after bounded recovery
-        W->>W: Do not process; pause intake if DB unavailable
+    alt Admission unavailable or claim unresolved after bounded recovery
+        W->>W: Do not process; pause intake if DB, capacity or sandbox unavailable
         W->>Q: basic.nack requeue=true multiple=false
     else Job already READY or permanently FAILED
         W->>Q: ACK duplicate delivery
@@ -483,19 +485,22 @@ sequenceDiagram
                     D-->>W: Lease extended
                 else Transient failure within operation, attempt and safe lease budgets
                     W->>W: Bounded renewal backoff with jitter; unknown response grants no extension
-                else Ownership lost or safe deadline reached
-                    W->>W: Cancel attempt; stop tools and new storage operations; signal coordinator
+                else Ownership lost or stop cutoff reached
+                    W->>W: Cancel attempt; reap P and stop new storage work; signal coordinator
                     Note over W,D: No unauthorized state writes or competing retries; H4 resolves disposition
                 end
             end
             W->>W: Stop renewal when attempt context ends
         and Fenced processing attempt
             W->>D: Optional progress INSPECTING
-            W->>S: Read private original video
+            W->>S: Read original into capped private staging; verify complete expected bytes
             S-->>W: Complete stream or operational failure
             W->>W: Calculate full-source SHA-256 while reading
             W->>D: Persist canonical checksum under worker fence
-            W->>W: Inspect complete source with ffprobe
+            Note over W,P: P: no network/secrets; non-root, read-only source and quota-backed scratch<br/>Enforce CPU/RAM/swap/PIDs/FD/disk/inode/log/wall-time profiles before parsing<br/>W stages bytes; P results untrusted; prove P stopped before collection<br/>Confirmed budget breach: permanent operational FAILED, safe limit reason, no retry<br/>Unknown stop: quarantine slot/workspace; pause intake
+            W->>P: Run ffprobe in restricted local-file sandbox
+            P-->>W: Bounded untrusted JSON; obtain runtime evidence independently
+            W->>W: Confirm runtime stop; validate bounded probe schema and media policy
             Note right of W: Hashing is separate from media inspection<br/>Check container, codecs, duration, dimensions, frame rate and audio
 
             alt Invalid source or read/inspection/required-write failure
@@ -511,13 +516,15 @@ sequenceDiagram
 
                     W->>D: Optional progress TRANSCODING
                     W->>W: Select output renditions
-                    W->>W: Transcode video and audio
-                    W->>W: Generate HLS master and rendition playlists
-                    W->>W: Generate poster and thumbnails
+                    W->>P: Transcode video and audio under the enforced profile
+                    W->>P: Generate HLS master and rendition playlists
+                    W->>P: Generate poster and thumbnails
+                    P-->>W: Untrusted artifacts/result; runtime must confirm sandbox stopped
+                    W->>W: Collect only after trusted stop proof; seal safe files; reject paths/links
 
-                    alt Generation operation fails or attempt cancelled
+                    alt Generation, containment or output validation fails, or attempt cancelled
                         W->>W: Classify failure for H4; skip upload and finalization
-                    else Generation succeeds
+                    else Generation succeeds; sandbox stopped and outputs accepted
                         W->>D: Optional progress UPLOADING_OUTPUTS
                         loop Each required rendition or artifact
                             W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
@@ -560,7 +567,7 @@ sequenceDiagram
                     D-->>W: FAILED with creator-safe media reason
                 else Current retryable failure and retry transaction committed
                     D-->>W: Commit RETRYING, next-attempt time<br/>and retry outbox event atomically
-                else Permanent operational failure or exhausted limit committed
+                else Permanent operational failure, budget breach or exhausted limit committed
                     D-->>W: FAILED with operational reason and operator review
                 else Confirmed terminal duplicate or recoverable stale ownership
                     D-->>W: Durable terminal, owner, due event or L1-recoverable expired attempt

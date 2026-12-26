@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup and completion-repair updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and later initialization-fencing, worker-recovery, output-cleanup, completion-repair and isolated-media-execution updates are incorporated into the proposed architecture and described below. The upload pipeline remains unimplemented.
 
 ## Lifecycle overview
 
@@ -63,7 +63,7 @@ flowchart TB
 - **I** reads status independently while F, G, and H run. Polling does not dispatch jobs, advance workers, or publish content. It stops at `READY` or `FAILED`.
 - **K** selects current initialization attempts from A with expired or released leases, then conditionally claims each before storage inspection. It also scans stale `COMPLETING` sessions from E, reclaims ownership while retaining manifest generations and admission history, and resumes completion or pending repair through the shared reopening gate. Storage races and persistent uncertainty retain reconciliation/operator review.
 - **L** scans expired worker leases from G/H, abandoned output prefixes from H, and typed cleanup work from initialization, cancellation, expiration, and failed originals. It discovers orphaned multipart uploads for abandoned initialization attempts under separate ownership, without resetting a newer session attempt. Worker recovery checks the same attempt limit as workers. L also covers storage lifecycle housekeeping, outbox archiving, and operator-review reporting.
-- **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job.
+- **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job. The trusted worker coordinator owns leases, storage and delivery settlement; isolated media tools receive local files and enforced resource profiles only.
 
 The chart shows successful handoffs and selected alternate routes. Authentication failures, rejected claims, duplicate deliveries, permanent processing failures, uncertain storage results, and database failures are expanded in the process pages. For example, C can reject a mismatched file, D rejects cancellation once completion has started, and J can reject publication without publishing anything.
 
@@ -141,6 +141,7 @@ This shared contract applies to G1–G3, H1–H4 and the worker-to-L1 handoff in
 | Retryable operational failure | Temporary source/storage/network failure, interrupted download, recoverable tool execution fault, or retryable database failure. Make safe bounded local retries; if necessary, atomically schedule a new processing attempt while authorized and below the shared limit. |
 | Confirmed invalid media | Inspection of the complete source proves corruption, an unsupported format, or a configured media-limit violation. Commit permanent FAILED with a creator-safe media reason; retrying the same bytes will not help. |
 | Permanent operational failure | A confirmed configuration, permission or executable problem that cannot succeed by repeating the same operation. Commit FAILED with an operational reason and operator review while authorized. Do not label it invalid media. |
+| Confirmed processing-budget breach | Trusted runtime evidence establishes an enforced per-job processing/output limit was reached. Use permanent operational FAILED with a safe “processing limit exceeded” reason and operator visibility; create no retry event and reject without requeue after commit. A tool exit code or claimed cause alone is insufficient. |
 | Confirmed lost ownership | Authoritative state establishes a different owner/version, an expired lease, or a terminal state. Stop this attempt; never change the newer attempt or schedule a competing retry. Confirm the durable continuation before ACK. |
 | Unknown database outcome | Timeout, lost response or connection loss leaves a claim, renewal or transaction unresolved. Resolve on the primary within the bounded recovery window. Uncertainty alone permits neither ACK nor a new retry event or destructive cleanup. |
 
@@ -150,7 +151,7 @@ A nonzero ffprobe/FFmpeg exit is not enough to classify media as invalid. Verify
 | --- | --- |
 | Claim | No downloads or processing without a confirmed claim. Resolve an uncertain claim using its job/attempt identity; resume that claim only if valid, rather than incrementing the count again. |
 | Download, hash and inspection | Do not accept a partial-stream digest or inspect a failed download as proof of bad media. Restart interrupted downloads from the original source for local retry. Required checksum and source-metadata commits must be confirmed before dependent processing. |
-| Transcode, artifacts and output verification | A failed prerequisite skips its dependent stages and enters H4. Retry tool execution from clean local outputs; repeated storage PUTs use the same intended bytes and exact attempt target, then verify. Unknown inventory is not successful verification or proof of invalid source media. |
+| Transcode, artifacts and output verification | A failed prerequisite skips its dependent stages and enters H4. Retry only retryable tool faults, using clean restricted invocations; confirmed processing-budget breaches are permanent. Repeated storage PUTs use the same intended bytes and exact attempt target, then verify. Unknown inventory is not successful verification or proof of invalid source media. |
 | Progress | Milestone/progress reporting is optional and coalescible. A reporting failure may be skipped while ownership remains valid; this never bypasses required writes or lease deadlines. |
 | Finalization | Atomically save the active attempt prefix, output metadata and READY under the worker fence. Preserve candidate outputs until the transaction and ownership are resolved. |
 
@@ -166,7 +167,7 @@ Required writes include claim, checksum, source metadata, retry scheduling and t
 
 ### Settle each delivery once
 
-One delivery coordinator owns ACK/NACK/reject for its channel and delivery tag. Renewal signals cancellation to that coordinator and the processing context; it never settles independently. Stop tools, local work and new storage operations before settling a claimed attempt. A committed outcome wins over a concurrent renewal error once confirmed; otherwise unresolved ownership takes the safe handoff path. Database fencing does not cancel requests already issued to storage. Active or uncertain output prefixes must not be deleted based only on a local error.
+One delivery coordinator owns ACK/NACK/reject for its channel and delivery tag. Renewal signals cancellation to that coordinator and the processing context; it never settles independently. Stop new tool/storage admission and perform bounded local shutdown before settling a claimed attempt; unconfirmed native termination follows the isolation contract's quarantine policy. A committed outcome wins over a concurrent renewal error once confirmed; otherwise unresolved ownership takes the safe handoff path. Database fencing does not cancel requests already issued to storage. Active or uncertain output prefixes must not be deleted based only on a local error.
 
 | Confirmed durable condition | Delivery disposition |
 | --- | --- |
@@ -202,7 +203,7 @@ This table defines future runtime acceptance scenarios. Actor names and timings 
 | Claim commits but response is lost | Resolve the same claim. Resume only with confirmed valid ownership; do not create a second attempt or count increment. Otherwise confirm continuation or NACK unresolved delivery. |
 | Download times out or ends early | No partial checksum/invalid-media conclusion. Bounded full-download retry within the same attempt; then fenced RETRYING plus one event before ACK, or operational exhaustion before reject. |
 | Complete source is demonstrably corrupt/unsupported | Confirm media FAILED before ACK. A failed failure-state write uses database resolution, not a speculative ACK. |
-| Tool cannot start, disk fills, or a tool is cancelled | Classify the operational cause or lost ownership. Permanent faults get FAILED plus review before reject; transient faults use bounded retry/outbox. Never continue dependent stages. |
+| Tool cannot start, host disk fills, or a tool is cancelled | Classify the operational cause or lost ownership. Permanent faults get FAILED plus review before reject; transient faults use bounded retry/outbox. A confirmed per-job quota breach follows the permanent processing-budget policy. Never continue dependent stages. |
 | Checksum or source-metadata persistence fails | Block dependent processing; retry/resolve while authorized. Unknown outcome at deadline preserves state and explicitly NACKs. Optional progress may be skipped independently. |
 | Output PUT or inventory lookup is unknown | Reconcile/retry the exact attempt target and intended bytes; no READY without verification. Failure schedules one durable retry or hands back unresolved delivery. Preserve uncertain outputs. |
 | Finalization rolls back, same lease remains valid | Retry finalization with verified outputs in the same attempt; count unchanged. Confirm READY before ACK. |
@@ -350,11 +351,127 @@ These are future runtime acceptance scenarios. Document checks do not execute st
 | New manifest or repair URL request arrives before the gate commits | Preserve existing conflict/current-state behavior: different manifest is 409, pending completion stays 202, and new repair URLs require confirmed UPLOADING. After reopening, bind the replacement to the new generation. |
 | Stale issuer reports against an older owner/version or wrong identity | Accept only validated historical evidence for the exact retained call; never restore admission, replace a manifest or change newer ownership. |
 
-## Later audit: initialization, worker recovery, cleanup and completion repair
+## Isolated media execution contract
+
+This contract addresses original finding **6**. It applies to video, audio and image processing when their handlers are enabled; the detailed A–L sequence remains the proposed **video** workflow. It introduces no running worker, audio/image workflow, Compose deployment, migration, public endpoint, request field or status. The Linux-container reference boundary below is required before a handler can process files; numeric budgets remain measured pre-deployment requirements rather than permissive defaults.
+
+### Initial worker structure and deployment
+
+Start with one worker application deployed on a Linux worker node with a container runtime. W and P in the diagrams identify responsibilities and a security boundary: W runs in the trusted application, and P represents the temporary tool containers that application supervises. The initial layout is:
+
+```text
+Worker deployment on a Linux node
+|-- Worker application (W)
+|   |-- Job orchestration: claim, renew, retry, finalize and settle
+|   |-- Media runner: launch, supervise and stop restricted invocations
+|   `-- Artifact handling: stage inputs, validate/seal outputs and upload
+`-- Container runtime
+    `-- Temporary ffprobe/FFmpeg invocations (P)
+```
+
+The media runner is an internal module called by job orchestration. It owns approved container launch, enforced profiles, deadlines, whole-invocation termination and independent runtime evidence. Artifact handling accepts results through the validation and sealing boundary below. These responsibilities fit within the same worker application; the diagram introduces no separate media-runner API or long-running P service. Runtime-control privileges stay with the trusted launcher, outside P.
+
+Implement video processing first, with conservative concurrency, one approved pinned tool image and fixed probe/processing profiles. Each tool invocation gets its own clean restricted container. Select finite measured budgets and verify enforcement before enabling consumption; starting small preserves every isolation, shutdown and output-validation requirement below. Audio/image workflows and archive, DRM and moderation integrations remain later work under the shared policy.
+
+Increase worker instances or concurrency only within the existing aggregate capacity and ownership rules. The internal runner boundary keeps container mechanics out of job orchestration as that implementation grows. This section defines the proposed starting structure; it adds no runtime deployment or processing implementation.
+
+### Separate coordination from native media parsing
+
+**W is the trusted worker coordinator.** It reserves execution capacity, claims/renews jobs, downloads complete bounded originals, hashes bytes, persists required state, validates bounded results, uploads accepted files and settles deliveries. **P is isolated media execution.** It runs ffprobe, FFmpeg or an approved future processor against local inputs. It has no database, broker, storage or worker-control credentials and makes no application state transitions.
+
+Use disposable, clean container invocations associated with the attempt and stage; only one native invocation runs at a time per attempt. FFmpeg's internal threads remain explicitly bounded. A later invocation does not inherit mutable state from an earlier parser. It may receive only approved sealed read-only inputs; native output is accepted through the trusted collection boundary below. Every native parser/validator uses this boundary, including the first ffprobe and any later media inspection used to validate generated files. Hashing bytes in W does not decode them.
+
+| Logical interface | Required contract |
+| --- | --- |
+| Execution input | Job/attempt/stage identity, server-generated immutable input reference and expected size/hash, approved profile/version and image digest, server-controlled arguments and expected output scope. Creator data cannot choose a command, runtime setting, mount or credential. |
+| Tool payload | Bounded, untrusted probe JSON, logs or artifact files. Validate types, counts, lengths and configured media-policy ranges; retain only required metadata. Payload cannot establish ownership, successful termination or a limit-breach cause. |
+| Runtime evidence | Independently obtained launcher/runtime identity, effective profile, start/stop state, termination/limit cause and bounded usage information. A child's JSON, stderr or exit code is not authoritative evidence that all processes stopped or a specific resource cap was hit. |
+| Accepted output | A sealed inventory of validated regular files and required metadata, copied into trusted staging after native execution is confirmed stopped. Only W can upload this inventory and request fenced finalization. |
+
+Before staging input, enforce its expected actual byte count and maximum size against a quota-backed private attempt workspace. Complete the download/hash and required checksum persistence before dependent inspection. Use a server-generated local filename, never the uploaded filename as a command/path component. Declared MIME, extension and database media-kind availability do not authorize a format or prove its contents safe.
+
+### Hardened Linux-container reference profile
+
+| Boundary | Mandatory setting or behavior |
+| --- | --- |
+| Identity and privileges | Non-root execution, dropped Linux capabilities, no privilege escalation, enforced syscall/security policy and isolated process/mount/IPC/network namespaces. No privileged mode, host namespaces, device/GPU passthrough or arbitrary image/runtime selection. |
+| Filesystem | Minimal read-only root and read-only approved input; writable private quota-backed scratch/output only. No sensitive host filesystem, other attempts, worker home/configuration, runtime-control socket or broad shared volume. Approved job-file mounts are the sole workspace exception. |
+| Secrets and descriptors | Explicit minimal environment and descriptor allowlists, closed stdin, no inherited application/cloud/DRM credentials or control-plane handles. Keep launcher privileges outside P and expose only approved execution profiles to it. |
+| Network and formats | Deny networking at the runtime boundary independently of tool flags. Use explicit file-only protocols and approved input format/stream allowlists. No direct object-store URL, remote/nested resource fetch, user-supplied playlist/script/configuration or decoder-driven privilege expansion. Standard output/error collection does not enable a media pipe/network protocol. |
+| Commands and toolchain | Direct argument-array execution without a shell. Fixed binary, image digest, approved options and output templates; validate any numeric policy parameters before constructing arguments. Use maintained pinned tool builds with an update/revalidation process. Tool output cannot inject subsequent flags, filenames or configuration. |
+| Readiness | Verify the runtime actually supports and enforces every required isolation/quota setting before enabling consumption. A missing policy, unlimited/invalid budget or unsupported enforcement fails readiness. Never fall back to an unrestricted local process. |
+
+These are requirements for the reference deployment, not claims that a container alone provides perfect isolation. Other runtimes must meet the same contract and be reviewed before use. See [Docker security controls](https://docs.docker.com/engine/security/) and [FFmpeg protocol allowlists](https://ffmpeg.org/ffmpeg-protocols.html).
+
+### Enforce finite profiles and reserve capacity
+
+Configure distinct probe and processing profiles per supported media kind. Each profile requires hard CPU and memory limits, disabled or explicitly bounded swap, process/thread and descriptor bounds, source/temp/output byte and inode/file-count quotas, metadata/log bounds, and real elapsed-time deadlines. No implicit unlimited values are accepted. A per-file size limit does not replace an aggregate filesystem quota, and periodic size monitoring does not replace enforcement.
+
+| Media kind | Additional validated media-policy limits |
+| --- | --- |
+| Video | Duration, width/height and decoded-pixel workload, frame rate/frame count, allowed streams/codecs, and bounded rendition/artifact/segment counts. |
+| Audio | Duration, stream/channel count, sample rate, allowed formats/codecs and bounded output variants. |
+| Image | Dimensions, decoded pixels, frames/pages/animation workload and allowed formats; a small compressed input does not waive decoded-work limits. Image processor selection and upload workflow remain later work. |
+
+Bound probe JSON before parsing it. Bound and drain stdout/stderr and runtime log sinks with capped buffers/rotation; oversized structured output fails validation and diagnostic text is truncated without blocking the supervisor. Do not store arbitrary media tags or raw file contents as diagnostics. Runtime CPU/memory/filesystem/process limits remain independent of tool-specific flags.
+
+Reserve all required execution/staging capacity **before the database claim**. Across every worker on a node, admitted attempt reservations, retained/quarantined workspaces and coordinator/runtime headroom must fit allocatable CPU, RAM and storage. Prefetch/configured concurrency cannot exceed budgeted slots. Preserve sufficient coordinator capacity for lease renewal and cancellation. Capacity or sandbox unavailability pauses affected intake and uses existing bounded unclaimed-delivery handoff; no processing-attempt count is incremented before a successful claim. A runtime failure discovered after claiming is operational and follows H4 without an unsafe parser fallback.
+
+### Watchdog, shutdown and permanent limit failures
+
+Use a trusted external monotonic watchdog. Start stopping early enough to reserve termination/reaping time before the earliest stage deadline, overall attempt deadline or current safe lease cutoff. Only a confirmed renewal may extend the lease cutoff; neither child progress nor renewal extends the stage/overall attempt budget. FFmpeg's `-timelimit` measures CPU user time and is not the required wall-clock watchdog. See [FFmpeg timing options](https://ffmpeg.org/ffmpeg.html).
+
+On cancellation, lease uncertainty or a deadline, stop admitting work, request termination and then force termination of the entire invocation/process tree within the bounded stop budget. Independently confirm all its native processes have stopped before collecting outputs or reusing that execution slot. A successful parent exit alone is insufficient. If stop cannot be confirmed, quarantine the slot/workspace, keep its resource reservation charged, pause the affected worker and escalate. Do not collect/publish its artifacts or claim it stopped; complete the trusted coordinator's bounded recovery/handoff using authoritative job state.
+
+A trusted runtime-confirmed processing/output-budget breach is a **permanent operational outcome**, not evidence of corrupt media. H4 records a safe “processing limit exceeded” FAILED reason and operator visibility under the current fence, then rejects without requeue after confirmation. Schedule no processing retry for that durable failure. G1 duplicates and L1 recovery honor terminal FAILED. Preserve the cause during bounded database resolution; unknown persistence or lost ownership follows existing recovery and never authorizes an unguarded FAILED write or speculative ACK. This is a permanent-failure policy, not a claim of exactly-once execution when an outcome could not be durably recorded.
+
+An unknown kill, host eviction, startup/enforcement fault or process error is not automatically a per-input budget breach. Use independently established cause and existing operational retry/review rules. A lease-cutoff cancellation follows ownership handling; do not mislabel it as a processing-limit violation. Confirmed media-format/duration/dimension policy violations retain the existing media-failure route. Unsafe generated artifacts use permanent operational failure/review; no retry may weaken the security profile.
+
+### Validate and seal outputs before storage access
+
+After trusted stop confirmation, inspect the output tree without following links or escaping its descriptor-relative root. Reject absolute/traversal paths, symlinks/hardlinks, FIFOs/devices/sockets and unexpected file names/types. Enforce total bytes, file count and the approved expected inventory. Copy accepted regular files into coordinator-only sealed staging; P must not retain write access to data W later uploads. Validate probe metadata and any text manifests with bounded parsers; any native verification runs in another restricted invocation.
+
+Validate HLS references as canonical relative references to the accepted inventory. Reject external/scheme-relative URLs, absolute paths, traversal or unapproved resources; do not fetch references during validation. Resource/path/schema checks happen before upload, with existing storage inventory and final verification still required before READY. No file generated by P becomes an executable instruction or trusted runtime configuration.
+
+Local workspace cleanup is separate from S3 cleanup. Release an input/scratch/staging workspace only after native processes and trusted readers/storage users have released it; retain uncertain local work for supervised reconciliation with bounded work and operator visibility. A reaped sandbox does not prove W's already-issued storage PUTs settled, finish a `DELETE_ATTEMPT_PREFIX` intent or waive the existing post-settlement cleanup proof. Never delete an active/uncertain workspace or reuse a quarantined slot because its processing delivery was settled.
+
+Record attempt/stage, profile/image version, trusted runtime cause, bounded usage, stop state, slot/workspace disposition and safe failure reason in internal diagnostics. Creator responses use existing safe FAILED shapes, never raw parser output or credentials.
+
+### Future handlers and integrations
+
+Video, audio and image handlers share this execution contract; this update implements or specifies no separate audio/image upload workflow and selects no image processor. A new handler must supply its finite profile and readiness/acceptance checks before enabling processing.
+
+ZIP/archive processing is unsupported now, including a ZIP renamed as a media file; do not extract it. Future archive work requires a separately reviewed bounded extractor, expanded-byte/file/nesting limits, traversal/link protection and independent validation of each extracted media item. Existing DOCUMENT/OTHER database kinds do not automatically enable archive processing or trust extracted files.
+
+DRM packaging and moderation remain future explicit adapters. A local component parsing media needs an approved execution profile. Credential/key-bearing stages require separately scoped handling; external services require explicit trusted adapters, approved access, bounded requests/results and provider selection. Do not enable parser networking or inject application/DRM credentials as a shortcut. Add no DRM/moderation provider calls, gates or statuses in this update.
+
+### Required isolated-execution scenarios
+
+These are future runtime acceptance requirements; documentation checks do not exercise a deployed sandbox.
+
+| Scenario | Required outcome |
+| --- | --- |
+| First ffprobe sees an uploaded source | Isolation, quotas and input completion/hash prerequisites are enforced before parsing; no unrestricted pre-inspection process. |
+| Capacity/profile/enforcement is unavailable before claim | Pause intake and use bounded unclaimed handoff; no count increment, download/parse or fallback execution. |
+| Source/arguments/MIME are attacker-controlled | Fixed server paths/options and explicit format checks prevent command/runtime selection; unsupported or renamed ZIP is not extracted. |
+| Tool attempts network, secret, host or cross-attempt access | Runtime isolation denies it; no application/DRM credentials, host/runtime socket or other job workspace is exposed. |
+| Probe metadata or stderr/log output grows excessively | Structured metadata is bounded and rejected if oversized; log sinks remain capped/drained without starving renewal. |
+| CPU/time, RAM/swap, process/FD, disk/byte or inode/file cap is reached | Enforcement contains the job; an independently confirmed budget breach becomes permanent operational FAILED with safe limit reason, no retry event and rejection after durable confirmation. |
+| Child reports success but a descendant still runs | No collection or READY based on the child's claim; trusted runtime reaps the entire invocation first. |
+| Ownership/lease cutoff cancels processing | Watchdog stops the native invocation under the safe deadline; use H4 ownership handling, not a fabricated media/budget failure. |
+| Native termination cannot be confirmed | Quarantine charged slot/workspace, pause affected worker and escalate; no artifact publication, destructive local cleanup or capacity reuse. |
+| Output contains traversal, links, special files or external HLS references | Trusted collection rejects it before upload; no out-of-root read or unsafe reference is fetched. |
+| Child tries to modify results during upload | Collection occurs only after stop, and sealed staging is inaccessible to P; upload only the validated inventory. |
+| Concurrent jobs approach node capacity | Admission preserves aggregate reservations/headroom and bounded prefetch; one job cannot consume another's reserved workspace or renewal capacity. |
+| Budget-failure database commit is unknown or response lost | Resolve under existing H4 policy; no speculative ACK, competing retry or stale FAILED write. A confirmed durable terminal result prevents G1/L1 retry. |
+| Sandbox stopped but a coordinator storage PUT is unresolved | Keep local-reader and S3-write evidence separate; existing abandoned-prefix reconciliation cannot finish from native stop alone. |
+| Future audio/image, archive, DRM or moderation adapter is proposed | Require the shared boundary and separately reviewed profile/integration contract; do not imply new workflows/providers are implemented or bypass caps. |
+
+## Later audit: initialization, worker recovery, cleanup, completion repair and isolation
 
 Finding 1 is addressed in this proposed documentation by the contract above, [A2–A5](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization), [K's initialization claims](k-upload-reconciliation.md#claim-before-initialization-recovery), and [L3 historical discovery](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads). The original sequence and generated master include the same rules.
 
-Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Original findings **6–8 remain open**: media-tool sandbox and resource limits, cancellation cleanup completion rules, and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
+Findings **2 and 3** are addressed together at the specification level by the [worker failure and delivery policy](#worker-failure-and-delivery-policy), G/H failure paths, and L1 handoff. Finding **4** is addressed by the [abandoned output cleanup contract](#abandoned-output-cleanup-contract), H's historical closure reporting and the L2/L3 completion gates. Finding **5** is addressed by the [completion repair and manifest-generation contract](#completion-repair-and-manifest-generations) and the shared E3/K3 reopening gate. Finding **6** is addressed by the [isolated media execution contract](#isolated-media-execution-contract) and the G/H coordinator/sandbox boundary. Original findings **7–8 remain open**: cancellation cleanup completion rules and draft-content creation/asset association before publication. Preserve these original finding numbers. The four resolutions below refer to an earlier review; they do not close those later findings.
 
 ## Review concerns and resolutions
 
@@ -367,4 +484,4 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 
 ## Configuration still deferred
 
-As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. Completion-call dispatch/SDK instrumentation and issuer-closure evidence must establish complete history; missing proof stays pending. None supplies a time-based substitute for missing write/call settlement proof. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.
+As in the original document, implementation must select the storage provider's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. Completion-call dispatch/SDK instrumentation and issuer-closure evidence must establish complete history; missing proof stays pending. None supplies a time-based substitute for missing write/call settlement proof. Isolated media handlers remain disabled until finite measured profiles, actual quota/security enforcement, image/tool versions, format allowlists, capacity headroom and watchdog/reaping budgets are supplied and validated; defaults do not imply production readiness. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.

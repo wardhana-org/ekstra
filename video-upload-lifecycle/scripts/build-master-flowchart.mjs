@@ -55,6 +55,12 @@ for (let index = 0; index < lines.length; index++) {
   throw new Error(`Unrecognized source statement at L${index + 1}: ${text}`);
 }
 if (stack.length !== 1 || titles.size !== 12) throw new Error('Unbalanced controls or missing A–L sections.');
+for (const record of records) {
+  const references = record.type === 'message' ? [record.from, record.to] : record.actors?.split(',') || [];
+  for (const participant of references) {
+    if (!actors.has(participant)) throw new Error(`Undefined participant ${participant} at L${record.line}`);
+  }
+}
 
 const groups = new Map(['RULES', ...titles.keys()].map(key => [key, []]));
 const edges = [];
@@ -127,7 +133,8 @@ function emit(record, incoming) {
       }
     }
     if (record.type === 'note') {
-      label = `Note (${record.actors.split(',').map(actor => shortActors.get(actor)).join('/')}): ${label}`;
+      // Bracketed actor codes identify notes, including notes within ordered nodes.
+      label = `[${record.actors.split(',').map(actor => shortActors.get(actor)).join('/')}] ${label}`;
       if (incoming.length === 1 && !incoming[0].label && metadata.get(incoming[0].id)?.style === 'action') {
         const target = incoming[0].id;
         inlineNotes.set(target, [...(inlineNotes.get(target) || []), label]);
@@ -277,11 +284,11 @@ const header = `# Complete master video upload flowchart
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
-One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Action nodes use the original participant codes; the actor legend gives their full names. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
+One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), and finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations). Original findings 6–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), and finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract). Original findings 7–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
 
 This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
@@ -308,7 +315,7 @@ const compactIDs = new Map([...metadata.keys()].map((id, index) => [id,
 ]));
 const diagram = `${blocks.join('\n')}\n${edges.join('\n')}`.replace(/"[^"]*"|\b[A-Za-z_]\w*\b/g,
   token => token.startsWith('"') ? token : compactIDs.get(token) ?? token);
-const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
+const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
 for (const record of records.filter(value => value.type !== 'end')) {
   if (!markdown.includes(escape(record.text))) throw new Error(`Source content not present in flowchart: L${record.line}`);
   if (['message', 'note', 'section'].includes(record.type) &&
@@ -339,7 +346,7 @@ ${report}
 
 Total: **${records.length} source statements represented**, **${covered.size} checked**, **0 omitted**. Flowchart: **${[...groups.values()].reduce((sum, values) => sum + values.filter(value => !value.trimStart().startsWith('%%')).length, 0)} nodes**, **${edges.length} edges**. **${groupedSteps.size} ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
-This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), and finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations). Original findings 6–8 remain open.
+This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), and finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract). Original findings 7–8 remain open.
 
 Verify with \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs --check\`.
 

@@ -2,11 +2,11 @@
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
-One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Action nodes use the original participant codes; the actor legend gives their full names. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
+One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. A loop's finished edge applies only when its stated condition is satisfied; it is not a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
-The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), and finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations). Original findings 6–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
+The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), and finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract). Original findings 7–8 remain open. This documents intended behavior; the upload pipeline is not implemented yet.
 
 This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
@@ -26,18 +26,18 @@ flowchart TB
     classDef p fill:#e5f7f7,stroke:#367f7f,color:#174040;
 
 subgraph process_RULES["Entry points, shared rules, and deferred configuration"]
-aa["Note (A/S): Storage lookups return FOUND or VERIFIED_EXISTS,<br>CONFIRMED_NOT_FOUND, or UNKNOWN<br>UNKNOWN never proves absence or authorizes deletion"]:::n
-ab["Note (A/D): Completion writes require owner/version, DB-time unexpired lease and eligible state<br>Reclaim only expired leases; fencing cannot cancel issued storage requests"]:::n
-ac["Note (A/D): Immutable manifest generation: ordered parts/ETags/checksums, expected size/metadata,<br>provider/bucket/key/UploadId; reclaim advances ownership version only<br>Call history covers every issuer/version and SDK send; repair closes admission<br>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br>Unknown stays COMPLETING; retain old generations and proof"]:::n
-ad["Note (A/S): Cleanup intents are durable and deduplicated by operation and exact target<br>ABORT_MULTIPART uses provider, bucket, key and UploadId<br>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity"]:::n
-ae["Note (A/D): Persist cleanup intent atomically with the associated state change before deletion or abort<br>If commit outcome is unknown, reread the intent before storage mutation<br>Lease cleanup work and retain unresolved targets with backoff until confirmed absent"]:::n
-af["Note (A/D): Parent: current init ID/version/owner/expiry<br>History: immutable ID/provider/bucket/key; observed UploadIds"]:::n
-ag["Note (A/D): Init fence: current ID/version/owner, DB-time valid lease, eligible state<br>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br>Abandonment is irreversible"]:::n
-ah["Note (A/S): Selection is not ownership; no transaction spans storage calls<br>History cannot promote/reset parent<br>Init abort needs durable abandonment and exact-target intent"]:::n
+aa["[A/S] Storage lookups return FOUND or VERIFIED_EXISTS,<br>CONFIRMED_NOT_FOUND, or UNKNOWN<br>UNKNOWN never proves absence or authorizes deletion"]:::n
+ab["[A/D] Completion writes require owner/version, DB-time unexpired lease and eligible state<br>Reclaim only expired leases; fencing cannot cancel issued storage requests"]:::n
+ac["[A/D] Immutable manifest generation: ordered parts/ETags/checksums, expected size/metadata,<br>provider/bucket/key/UploadId; reclaim advances ownership version only<br>Call history covers every issuer/version and SDK send; repair closes admission<br>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br>Unknown stays COMPLETING; retain old generations and proof"]:::n
+ad["[A/S] Cleanup intents are durable and deduplicated by operation and exact target<br>ABORT_MULTIPART uses provider, bucket, key and UploadId<br>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity"]:::n
+ae["[A/D] Persist cleanup intent atomically with the associated state change before deletion or abort<br>If commit outcome is unknown, reread the intent before storage mutation<br>Lease cleanup work and retain unresolved targets with backoff until confirmed absent"]:::n
+af["[A/D] Parent: current init ID/version/owner/expiry<br>History: immutable ID/provider/bucket/key; observed UploadIds"]:::n
+ag["[A/D] Init fence: current ID/version/owner, DB-time valid lease, eligible state<br>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br>Abandonment is irreversible"]:::n
+ah["[A/S] Selection is not ownership; no transaction spans storage calls<br>History cannot promote/reset parent<br>Init abort needs durable abandonment and exact-target intent"]:::n
 pa(["Independent creator actions<br>Start, resume, cancel, complete, poll, or publish"]):::e
 pb(["Independent schedules<br>Outbox dispatch, upload reconciliation, processing recovery"]):::e
 pc["Creator uploads the original from web Creator Studio.<br>Browser transfers parts directly to private S3-compatible storage.<br>API owns authorization, upload state, jobs, and recovery.<br>Member entitlement checks and HLS playback are a separate lifecycle."]:::n
-pd["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = S3 Storage<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = FFmpeg Worker"]:::n
+pd["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = S3 Storage<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = Trusted Worker Coordinator<br>P = Isolated Media Tools"]:::n
 pe["Multipart ETags are opaque identifiers.<br>Worker-calculated SHA-256 is canonical full-object integrity.<br>ffprobe validates media structure.<br>Lifecycle reaches publication; scheduled recovery is intended to cover incomplete states."]:::n
 pf["Status: Proposed architecture. This describes the intended end-to-end lifecycle and is not implemented yet."]:::n
 pg["the provider-supported multipart checksum algorithm and capabilities;"]:::n
@@ -50,13 +50,13 @@ end
 
 subgraph process_A["A. Initialize upload"]
 ai(["A. Initialize upload"]):::e
-aj["C→A: POST /platforms/{platformId}/uploads<br>Note (C): Filename, size, type,<br>resume fingerprint inputs,<br>idempotency key<br>A→A: Authenticate creator session<br>A→D: Load platform ownership and permissions<br>D→A: Owner or permitted operator"]
+aj["C→A: POST /platforms/{platformId}/uploads<br>[C] Filename, size, type,<br>resume fingerprint inputs,<br>idempotency key<br>A→A: Authenticate creator session<br>A→D: Load platform ownership and permissions<br>D→A: Owner or permitted operator"]
 ak{"Outcome?"}:::d
 al["A→C: 401 or 403"]
 am["A→A: Validate file type, size, and quota"]
 an{"Outcome?"}:::d
 ao["A→C: 413 or 422"]
-ap["A→A: Hash initialization request<br>A→D: Reserve/load initialization in guarded transaction<br>Note (D): Unique platform ID<br>+ idempotency key<br>+ request hash"]
+ap["A→A: Hash initialization request<br>A→D: Reserve/load initialization in guarded transaction<br>[D] Unique platform ID<br>+ idempotency key<br>+ request hash"]
 aq{"Outcome?"}:::d
 ar["D→A: Conflicting request hash"]
 as["A→C: 409 Idempotency conflict"]
@@ -64,8 +64,8 @@ at["D→A: Existing upload and current state"]
 au["A→C: Existing session or terminal result"]
 av["D→A: Initialization already in progress"]
 aw["A→C: 202 Initialization pending"]
-ax["D→A: Reserved media ID and upload ID,<br>initialization transaction still open<br>A→A: Generate unique initialization attempt ID<br>A→A: Build attempt-specific private object key<br>Note (A): originals/{platformId}/{mediaId}/<br>{initializationAttemptId}/source<br>A→D: Commit: abandon old ID, create ID/key,<br>switch parent, increment version, assign lease"]
-ay["D→A: Committed attempt ID/key, init version, owner and expiry<br>Note (A/D): A retry uses the same idempotency key<br>but creates a new attempt ID and object key<br>Note (A/D): Close transactions before replies/storage<br>Unknown commit: reread; no storage without confirmed claim<br>A→S: CreateMultipartUpload<br>Note (A): Attempt-specific object key<br>and configured checksum algorithm"]
+ax["D→A: Reserved media ID and upload ID,<br>initialization transaction still open<br>A→A: Generate unique initialization attempt ID<br>A→A: Build attempt-specific private object key<br>[A] originals/{platformId}/{mediaId}/<br>{initializationAttemptId}/source<br>A→D: Commit: abandon old ID, create ID/key,<br>switch parent, increment version, assign lease"]
+ay["D→A: Committed attempt ID/key, init version, owner and expiry<br>[A/D] A retry uses the same idempotency key<br>but creates a new attempt ID and object key<br>[A/D] Close transactions before replies/storage<br>Unknown commit: reread; no storage without confirmed claim<br>A→S: CreateMultipartUpload<br>[A] Attempt-specific object key<br>and configured checksum algorithm"]
 az{"Outcome?"}:::d
 ba["S→A: Retryable or ambiguous result<br>A→D: Preserve attempt; init-fenced INITIALIZING_RETRYABLE and lease release"]
 bb["A→C: Retry with the same idempotency key"]
@@ -75,7 +75,7 @@ be["S→A: Exact S3 UploadId<br>A→D: Atomically save exact attempt/UploadId an
 bf{"Outcome?"}:::d
 bg["D→A: Session UPLOADING"]
 bh["A→C: Upload ID, part size, expiry"]
-bi["A→D: Save late UploadId in history<br>If abandoned, save exact ABORT_MULTIPART intent<br>Note (A/S): No abort of active attempts; no parent reset<br>Unknown save: reconcile"]
+bi["A→D: Save late UploadId in history<br>If abandoned, save exact ABORT_MULTIPART intent<br>[A/S] No abort of active attempts; no parent reset<br>Unknown save: reconcile"]
 bj["A→C: 202 Initialization pending"]
 bk["D→A: Commit outcome unknown<br>A→D: Serialized primary reread: resolve prior save before abandonment"]
 bl{"Outcome?"}:::d
@@ -88,7 +88,7 @@ br{"Outcome?"}:::d
 bs["S→A: Multipart upload absent<br>A→D: Finish confirmed cleanup intent; never reset parent"]
 bt["S→A: Cleanup unresolved<br>A→D: Retain historical cleanup pending; never reset parent"]
 bu["A→C: Retry with the same idempotency key"]
-bv["D→A: Reservation state unknown<br>Note (A/S): Preserve the S3 upload<br>Do not abort or guess<br>A→D: Best-effort flag for reconciliation"]
+bv["D→A: Reservation state unknown<br>[A/S] Preserve the S3 upload<br>Do not abort or guess<br>A→D: Best-effort flag for reconciliation"]
 bw["A→C: 202 Initialization pending"]
 end
 
@@ -96,7 +96,7 @@ subgraph process_B["B. Request signed URLs and upload parts"]
 bx(["B. Request signed URLs and upload parts"]):::e
 by{"Loop: Each batch of required parts"}:::d
 bz(["Loop finished"]):::c
-ca["C→A: POST /uploads/{uploadId}/parts/urls<br>Note (C): Requested part numbers<br>A→A: Authenticate creator<br>A→D: Load and authorize upload session<br>D→A: Session state and ownership"]
+ca["C→A: POST /uploads/{uploadId}/parts/urls<br>[C] Requested part numbers<br>A→A: Authenticate creator<br>A→D: Load and authorize upload session<br>D→A: Session state and ownership"]
 cb{"Outcome?"}:::d
 cc["A→C: 403 Forbidden"]
 cd["A→C: Upload session unavailable"]
@@ -107,28 +107,28 @@ ch{"Loop: Each part, possibly in parallel"}:::d
 ci(["Loop finished"]):::c
 cj["C→S: PUT part with provider-supported checksum"]
 ck{"Outcome?"}:::d
-cl["S→C: ETag and checksum result<br>Note (C): Store part number, opaque ETag,<br>and checksum locally"]
+cl["S→C: ETag and checksum result<br>[C] Store part number, opaque ETag,<br>and checksum locally"]
 cm["S→C: 403 Expired signature<br>C→A: Request replacement URL"]
 cn["A→C: New signed URL"]
-co["S→C: Upload error<br>Note (C): Retry part with backoff"]
-cp["Note (C): Calculate and display<br>browser-side upload progress"]:::n
+co["S→C: Upload error<br>[C] Retry part with backoff"]
+cp["[C] Calculate and display<br>browser-side upload progress"]:::n
 end
 
 subgraph process_C["C. Resume interrupted upload — independent optional path"]
 cq(["C. Resume interrupted upload — independent optional path"]):::e
 cr{"Browser closed or connection interrupted"}:::d
 cs(["Optional path not taken"]):::c
-ct["Note (D): Session remains UPLOADING"]:::n
+ct["[D] Session remains UPLOADING"]:::n
 cu["C→A: GET /uploads/incomplete<br>A→A: Authenticate creator<br>A→D: Find creator's resumable sessions<br>D→A: Incomplete upload sessions"]
-cv["A→C: Resume options<br>Note (C): Creator selects original file again"]
-cw["C→A: POST /uploads/{uploadId}/resume<br>Note (C): Size, lastModified and sampled SHA-256<br>from beginning, middle and end<br>Filename is informational<br>A→D: Load stored fingerprint and session<br>D→A: Fingerprint, key, UploadId, part size<br>A→A: Compare resume fingerprint<br>with the stored fingerprint<br>Note (A): Fingerprint prevents accidental mismatch<br>It is not an integrity guarantee"]
+cv["A→C: Resume options<br>[C] Creator selects original file again"]
+cw["C→A: POST /uploads/{uploadId}/resume<br>[C] Size, lastModified and sampled SHA-256<br>from beginning, middle and end<br>Filename is informational<br>A→D: Load stored fingerprint and session<br>D→A: Fingerprint, key, UploadId, part size<br>A→A: Compare resume fingerprint<br>with the stored fingerprint<br>[A] Fingerprint prevents accidental mismatch<br>It is not an integrity guarantee"]
 cx{"Outcome?"}:::d
 cy["A→C: 409 File does not match upload"]
 cz{"Loop: Until every ListParts page is read"}:::d
 da(["Loop finished"]):::c
 db["A→S: ListParts with continuation marker<br>S→A: Part page and next marker"]
 dc["A→A: Build completed and missing part lists"]
-dd["A→C: Part size, completed parts, missing parts<br>Note (C): Browser skips completed parts"]
+dd["A→C: Part size, completed parts, missing parts<br>[C] Browser skips completed parts"]
 de["C→A: Request URLs for missing parts<br>A→D: Confirm session still UPLOADING<br>D→A: Session active"]
 df["A→C: New signed URLs"]
 dg{"Loop: Each missing part"}:::d
@@ -140,7 +140,7 @@ subgraph process_D["D. Cancel or expire upload — independent terminal paths"]
 dj(["D. Cancel or expire upload — independent terminal paths"]):::e
 dk{"Creator requests cancellation"}:::d
 dl(["Optional path not taken"]):::c
-dm["C→A: DELETE /uploads/{uploadId}<br>A→A: Authenticate creator<br>A→D: Guarded transition to CANCEL_PENDING<br>Note (D): Set cleanup_pending = true<br>Persist ABORT_MULTIPART intent in the same transaction"]
+dm["C→A: DELETE /uploads/{uploadId}<br>A→A: Authenticate creator<br>A→D: Guarded transition to CANCEL_PENDING<br>[D] Set cleanup_pending = true<br>Persist ABORT_MULTIPART intent in the same transaction"]
 dn{"Outcome?"}:::d
 do["D→A: Session reserved for cancellation<br>A→S: Abort exact UploadId<br>S→A: Abort response<br>A→S: Inspect exact multipart UploadId"]
 dp{"Outcome?"}:::d
@@ -148,19 +148,19 @@ dq["S→A: Multipart upload definitively absent<br>A→D: Mark ABORTED, finish c
 dr["A→C: Upload cancelled"]
 ds["S→A: Multipart upload still exists<br>A→D: Keep CANCEL_PENDING<br>and cleanup_pending = true"]
 dt["A→C: Cancellation accepted"]
-du["S→A: Storage result is inconclusive<br>Note (A/S): Do not infer absence or delete<br>from an unknown result<br>A→D: Keep CANCEL_PENDING<br>and cleanup_pending = true"]
+du["S→A: Storage result is inconclusive<br>[A/S] Do not infer absence or delete<br>from an unknown result<br>A→D: Keep CANCEL_PENDING<br>and cleanup_pending = true"]
 dv["A→C: Cancellation accepted"]
 dw["D→A: Cancellation rejected"]
 dx["A→C: 409 Upload can no longer be cancelled"]
 dy["D→A: Existing terminal state"]
 dz["A→C: Return existing result"]
-ea["Note (C): Cancelled flow ends here"]:::n
+ea["[C] Cancelled flow ends here"]:::n
 eb{"Scheduled upload expiration"}:::d
 ec(["Optional path not taken"]):::c
 ed["A→D: Find expired UPLOADING sessions<br>D→A: Expiration candidates"]
 ee{"Loop: Each expiration candidate"}:::d
 ef(["Loop finished"]):::c
-eg["A→D: Guarded transition to EXPIRE_PENDING<br>Note (D): Set cleanup_pending = true<br>Persist ABORT_MULTIPART intent in the same transaction"]
+eg["A→D: Guarded transition to EXPIRE_PENDING<br>[D] Set cleanup_pending = true<br>Persist ABORT_MULTIPART intent in the same transaction"]
 eh{"Outcome?"}:::d
 ei["D→A: Session reserved for expiration<br>A→S: Abort exact UploadId<br>S→A: Abort result<br>A→S: Inspect exact multipart UploadId"]
 ej{"Outcome?"}:::d
@@ -172,7 +172,7 @@ end
 
 subgraph process_E["E. Complete, recover, and verify upload"]
 eo(["E. Complete, recover, and verify upload"]):::e
-ep["C→A: POST /uploads/{uploadId}/complete<br>Note (C): Ordered part numbers,<br>opaque ETags and part checksums<br>A→A: Authenticate creator and validate manifest syntax<br>A→D: Authorize and claim completion; save manifest/hash for a new generation<br>Note (D): Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br>Advance owner version; retain saved generation and admission/repair state<br>Record owner, expiry and reconciliation deadline<br>D→A: State, saved manifest/storage identity,<br>generation, owner version and admission/repair/review state"]
+ep["C→A: POST /uploads/{uploadId}/complete<br>[C] Ordered part numbers,<br>opaque ETags and part checksums<br>A→A: Authenticate creator and validate manifest syntax<br>A→D: Authorize and claim completion; save manifest/hash for a new generation<br>[D] Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br>Advance owner version; retain saved generation and admission/repair state<br>Record owner, expiry and reconciliation deadline<br>D→A: State, saved manifest/storage identity,<br>generation, owner version and admission/repair/review state"]
 eq{"Outcome?"}:::d
 er["A→C: Existing media ID and status"]
 es["A→C: Upload cannot be completed"]
@@ -184,12 +184,12 @@ ex["A→S: Read final object attributes<br>S→A: FOUND, CONFIRMED_NOT_FOUND, or
 ey{"Outcome?"}:::d
 ez["A→A: Verify size, media metadata,<br>and provider checksum against saved manifest"]
 fa{"Outcome?"}:::d
-fb["Note (A/S): Previous S3 completion succeeded<br>but database update did not"]:::n
-fc["A→D: Recover upload, job, and outbox transaction<br>Note (D): Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
+fb["[A/S] Previous S3 completion succeeded<br>but database update did not"]:::n
+fc["A→D: Recover upload, job, and outbox transaction<br>[D] Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
 fd{"Outcome?"}:::d
 fe["D→A: Recovery committed"]
 ff["A→C: 202 Media QUEUED"]
-fg["D→A: Commit failed or response lost<br>Note (A/D): Preserve object and reread database outcome<br>Reconciliation retries the idempotent transaction"]
+fg["D→A: Commit failed or response lost<br>[A/D] Preserve object and reread database outcome<br>Reconciliation retries the idempotent transaction"]
 fh["A→C: 503 Retry completion request"]
 fi["A→D: Atomically mark upload and media FAILED<br>and persist exact DELETE_OBJECT cleanup intent<br>A→S: Attempt deletion of positively identified invalid object<br>A→D: Finish intent only if absence confirmed<br>otherwise retain cleanup pending with backoff"]
 fj["A→C: Upload verification failed"]
@@ -203,7 +203,7 @@ fq["A→D: Keep COMPLETING and schedule reconciliation"]
 fr["A→C: 202 Completion pending"]
 fs["A→S: Recheck final object after multipart disappearance<br>S→A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN"]
 ft{"Outcome?"}:::d
-fu["A→A: Verify size, metadata and checksum against saved manifest<br>A→D: Recover upload, job, and outbox transaction<br>Note (D): Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
+fu["A→A: Verify size, metadata and checksum against saved manifest<br>A→D: Recover upload, job, and outbox transaction<br>[D] Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
 fv{"Outcome?"}:::d
 fw["A→C: 202 Media QUEUED"]
 fx["A→C: 503 Retry completion request"]
@@ -225,7 +225,7 @@ gm["A→C: 202 Completion pending"]
 gn["A→S: CompleteMultipartUpload using saved manifest and exact UploadId<br>S→A: Completion response or ambiguous transport outcome<br>A→A: Parse response body, do not trust HTTP status alone<br>Record definitive or ambiguous call outcome<br>A→S: Read final object attributes"]
 go["S→A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN"]
 gp{"Outcome?"}:::d
-gq["A→A: Verify size, metadata and provider checksum<br>A→D: Commit upload, job, and outbox<br>Note (D): Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
+gq["A→A: Verify size, metadata and provider checksum<br>A→D: Commit upload, job, and outbox<br>[D] Require current completion version and owner<br>Upload = UPLOADED, media = QUEUED<br>Unique job and outbox event, clear operator-review flag"]
 gr{"Outcome?"}:::d
 gs["D→A: Transaction committed"]
 gt["A→C: 202 Media QUEUED"]
@@ -235,7 +235,7 @@ gw["A→D: Atomically mark upload and media FAILED<br>and persist exact DELETE_O
 gx["A→C: Upload verification failed"]
 gy["A→D: Keep COMPLETING and schedule reconciliation<br>Do not infer failure from disappearance or timeout"]
 gz["A→C: 202 Completion pending"]
-ha["A→D: Keep COMPLETING and schedule reconciliation<br>Note (A/S): Do not inspect multipart state<br>or delete after an unknown object lookup"]
+ha["A→D: Keep COMPLETING and schedule reconciliation<br>[A/S] Do not inspect multipart state<br>or delete after an unknown object lookup"]
 hb["A→C: 202 Completion pending"]
 end
 
@@ -243,12 +243,12 @@ subgraph process_F["F. Dispatch processing job through transactional outbox"]
 hc(["F. Dispatch processing job through transactional outbox"]):::e
 hd{"Loop: Each due publishable outbox event"}:::d
 he(["Loop finished"]):::c
-hf["O→D: Claim event with dispatcher lease<br>where available_at is at or before database time<br>D→O: Event ID, job ID and payload<br>O→Q: Publish persistent message with mandatory routing<br>Note (O/Q): Durable exchange and queue<br>Explicit routing key and binding<br>Stable event ID and job ID"]
+hf["O→D: Claim event with dispatcher lease<br>where available_at is at or before database time<br>D→O: Event ID, job ID and payload<br>O→Q: Publish persistent message with mandatory routing<br>[O/Q] Durable exchange and queue<br>Explicit routing key and binding<br>Stable event ID and job ID"]
 hg{"Outcome?"}:::d
 hh["Q→O: ACK and routing outcome accepted"]
 hi["O→D: Mark event PUBLISHED"]
 hj{"Outcome?"}:::d
-hk["Note (O/D): Event may be published again<br>consumer must be idempotent"]:::n
+hk["[O/D] Event may be published again<br>consumer must be idempotent"]:::n
 hl["D→O: Event PUBLISHED"]
 hm["Q→O: Returned message<br>O→D: Release lease and schedule retry"]
 hn["Q→O: Publication rejected<br>O→D: Release lease and schedule retry"]
@@ -257,18 +257,18 @@ end
 
 subgraph process_G["G. Deliver and claim processing job"]
 hp(["G. Deliver and claim processing job"]):::e
-hq["Q→W: Deliver processing message<br>Note (W/Q): One delivery coordinator settles once; renewal only signals cancellation<br>Manual ACK; prefetch equals concurrency; timeout covers attempt and handoff budgets<br>Note (W/D): Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br>Only a successful new claim increments the shared G/H/L attempt count<br>Note (W/D): Required operations stop their stage on error and use H4; never run dependent steps<br>Progress/closure reporting optional; checksum/source metadata and terminal writes required<br>Unknown commits: bounded serialized primary resolution before repeating writes<br>Note (W/Q): Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br>Channel loss requeues unacked deliveries; cancellation alone does not<br>W→D: Claim due job below shared attempt limit; create attempt atomically<br>D→W: Confirmed claim/state after bounded resolution, or unresolved"]
+hq["Q→W: Deliver processing message<br>[W/Q] One delivery coordinator settles once; renewal only signals cancellation<br>Manual ACK; prefetch equals concurrency; timeout covers admission/attempt/handoff budgets<br>[W/D] Worker fence: job/attempt/version/owner, DB-time valid lease, eligible state<br>Local retries use bounded backoff/jitter and operation/attempt/lease deadlines<br>Only a successful new claim increments the shared G/H/L attempt count<br>[W/D] Required operations stop their stage on error and use H4; never run dependent steps<br>Progress/closure reporting optional; checksum/source metadata and terminal writes required<br>Unknown commits: bounded serialized primary resolution before repeating writes<br>[W/Q] Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br>Channel loss requeues unacked deliveries; cancellation alone does not<br>W→W: Reserve enforced sandbox capacity; unavailable admission uses unclaimed handoff<br>W→D: If admitted, claim due job below shared attempt limit; create attempt atomically<br>D→W: Confirmed claim/state after bounded resolution, or unresolved"]
 hr{"Outcome?"}:::d
-hs["W→W: Do not process; pause intake if DB unavailable<br>W→Q: basic.nack requeue=true multiple=false"]
+hs["W→W: Do not process; pause intake if DB, capacity or sandbox unavailable<br>W→Q: basic.nack requeue=true multiple=false"]
 ht["W→Q: ACK duplicate delivery"]
-hu["W→Q: ACK duplicate delivery<br>Note (W/D): Current owner continues; L1 recovers abandonment after expiry"]
+hu["W→Q: ACK duplicate delivery<br>[W/D] Current owner continues; L1 recovers abandonment after expiry"]
 hv["W→Q: ACK obsolete delivery; L1 fences expiry and schedules continuation"]
 hw["W→Q: ACK early duplicate, durable due outbox event remains"]
 hx["W→D: Commit FAILED and operator review; no new attempt or retry event"]
 hy{"Outcome?"}:::d
 hz["W→Q: ACK delivery after durable failure"]
 ia["W→Q: basic.nack requeue=true multiple=false"]
-ib["Note (D): Job/attempt/version/owner/expiry/count<br>Resolve uncertain claims without creating another attempt"]:::n
+ib["[D] Job/attempt/version/owner/expiry/count<br>Resolve uncertain claims without creating another attempt"]:::n
 ic(["Run both routines concurrently"]):::p
 id(["Both routines ended"]):::p
 ie["W→W: Start renewal immediately after claim"]
@@ -278,12 +278,12 @@ ih["W→D: Renew current job/attempt/version/owner before safe lease deadline"]
 ii{"Outcome?"}:::d
 ij["D→W: Lease extended"]
 ik["W→W: Bounded renewal backoff with jitter; unknown response grants no extension"]
-il["W→W: Cancel attempt; stop tools and new storage operations; signal coordinator<br>Note (W/D): No unauthorized state writes or competing retries; H4 resolves disposition"]
+il["W→W: Cancel attempt; reap P and stop new storage work; signal coordinator<br>[W/D] No unauthorized state writes or competing retries; H4 resolves disposition"]
 im["W→W: Stop renewal when attempt context ends"]
-in["W→D: Optional progress INSPECTING<br>W→S: Read private original video<br>S→W: Complete stream or operational failure<br>W→W: Calculate full-source SHA-256 while reading"]
-io["W→D: Persist canonical checksum under worker fence<br>W→W: Inspect complete source with ffprobe<br>Note (W): Hashing is separate from media inspection<br>Check container, codecs, duration, dimensions, frame rate and audio"]
+in["W→D: Optional progress INSPECTING<br>W→S: Read original into capped private staging; verify complete expected bytes<br>S→W: Complete stream or operational failure<br>W→W: Calculate full-source SHA-256 while reading"]
+io["W→D: Persist canonical checksum under worker fence<br>[W/P] P: no network/secrets; non-root, read-only source and quota-backed scratch<br>Enforce CPU/RAM/swap/PIDs/FD/disk/inode/log/wall-time profiles before parsing<br>W stages bytes; P results untrusted; prove P stopped before collection<br>Confirmed budget breach: permanent operational FAILED, safe limit reason, no retry<br>Unknown stop: quarantine slot/workspace; pause intake<br>W→P: Run ffprobe in restricted local-file sandbox<br>P→W: Bounded untrusted JSON; obtain runtime evidence independently<br>W→W: Confirm runtime stop; validate bounded probe schema and media policy<br>[W] Hashing is separate from media inspection<br>Check container, codecs, duration, dimensions, frame rate and audio"]
 ip{"Outcome?"}:::d
-iq["W→W: Classify failure for H4; skip dependent processing<br>Note (W/D): Invalid media requires evidence; tool exit alone is insufficient<br>Downloads, temp disk and execution faults are operational"]
+iq["W→W: Classify failure for H4; skip dependent processing<br>[W/D] Invalid media requires evidence; tool exit alone is insufficient<br>Downloads, temp disk and execution faults are operational"]
 ir["W→D: Persist source metadata under worker fence; H starts only after confirmation"]
 is{"Outcome?"}:::d
 it["W→W: Resolve required write in H4; skip H until confirmed"]
@@ -291,8 +291,8 @@ end
 
 subgraph process_H["H. Transcode and generate attempt-specific outputs"]
 iu(["H. Transcode and generate attempt-specific outputs"]):::e
-iv["W→D: Optional progress TRANSCODING<br>W→W: Select output renditions<br>W→W: Transcode video and audio<br>W→W: Generate HLS master and rendition playlists"]
-iw["W→W: Generate poster and thumbnails"]
+iv["W→D: Optional progress TRANSCODING<br>W→W: Select output renditions<br>W→P: Transcode video and audio under the enforced profile<br>W→P: Generate HLS master and rendition playlists"]
+iw["W→P: Generate poster and thumbnails<br>P→W: Untrusted artifacts/result; runtime must confirm sandbox stopped<br>W→W: Collect only after trusted stop proof; seal safe files; reject paths/links"]
 ix{"Outcome?"}:::d
 iy["W→W: Classify failure for H4; skip upload and finalization"]
 iz["W→D: Optional progress UPLOADING_OUTPUTS"]
@@ -313,7 +313,7 @@ jn["W→W: Preserve outputs; H4 resolves transaction on primary before any retry
 jo["W→W: Classify operational/output failure for H4"]
 jp{"Any G/H failure, cancellation or unresolved outcome"}:::d
 jq(["Optional path not taken"]):::c
-jr["W→D: H4 resolve transaction/state; apply worker fence and shared attempt limit<br>Note (W/D): Same-attempt retries do not increment count<br>Unknown outcomes cannot authorize retry events, output deletion or ACK"]
+jr["W→D: H4 resolve transaction/state; apply worker fence and shared attempt limit<br>[W/D] Same-attempt retries do not increment count<br>Unknown outcomes cannot authorize retry events, output deletion or ACK"]
 js{"Outcome?"}:::d
 jt["D→W: READY committed"]
 ju["D→W: FAILED with creator-safe media reason"]
@@ -355,7 +355,7 @@ end
 
 subgraph process_K["K. Scheduled upload reconciliation — independent workflow"]
 kx(["K. Scheduled upload reconciliation — independent workflow"]):::e
-ky["A→D: Select current INITIALIZING/INITIALIZING_RETRYABLE IDs<br>with expired/released leases; not ownership<br>D→A: Candidate upload IDs and expected attempt identities<br>Note (A/D): Exclude active leases and UPLOADING/later states<br>Abandoned history uses L discovery, never parent recovery"]
+ky["A→D: Select current INITIALIZING/INITIALIZING_RETRYABLE IDs<br>with expired/released leases; not ownership<br>D→A: Candidate upload IDs and expected attempt identities<br>[A/D] Exclude active leases and UPLOADING/later states<br>Abandoned history uses L discovery, never parent recovery"]
 kz{"Loop: Each expired initialization attempt"}:::d
 la(["Loop finished"]):::c
 lb["A→D: Claim expected current eligible ID: DB-time expired/released lease<br>Increment version; assign owner/expiry<br>D→A: Confirmed claim and exact attempt, or rejected/unknown"]
@@ -364,16 +364,16 @@ ld["A→A: Skip; reread unknown claims before work"]
 le{"Outcome?"}:::d
 lf["A→S: Inspect exact UploadId<br>S→A: VERIFIED_EXISTS,<br>CONFIRMED_NOT_FOUND, or UNKNOWN"]
 lg{"Outcome?"}:::d
-lh["A→D: Recover session and mark UPLOADING<br>Note (A/D): Init-fenced; rejected/unknown writes require reread"]
+lh["A→D: Recover session and mark UPLOADING<br>[A/D] Init-fenced; rejected/unknown writes require reread"]
 li["A→D: Mark INITIALIZING_RETRYABLE"]
-lj["Note (A/S): Preserve the recoverable state<br>and do not abort"]:::n
+lj["[A/S] Preserve the recoverable state<br>and do not abort"]:::n
 lk["A→D: Retain for reconciliation retry"]
 ll["A→S: List all multipart pages for the<br>exact attempt-specific object key<br>S→A: VERIFIED_EXISTS list,<br>CONFIRMED_NOT_FOUND, or UNKNOWN"]
 lm{"Outcome?"}:::d
 ln["A→D: Mark INITIALIZING_RETRYABLE"]
-lo["Note (A/S): Do not infer absence<br>or delete anything"]:::n
+lo["[A/S] Do not infer absence<br>or delete anything"]:::n
 lp["A→D: Retain for reconciliation retry"]
-lq["Note (A/S): Never choose one and associate it<br>using the object key alone"]:::n
+lq["[A/S] Never choose one and associate it<br>using the object key alone"]:::n
 lr["A→D: Under init fence recheck UploadId absent; atomically abandon,<br>set parent retryable and save exact orphan abort intents"]
 ls{"Outcome?"}:::d
 lt{"Loop: Each unassociated UploadId"}:::d
@@ -382,19 +382,19 @@ lv["A→D: Claim exact orphan cleanup intent and reconfirm abandoned eligibility
 lw["S→A: CONFIRMED_NOT_FOUND,<br>VERIFIED_EXISTS, or UNKNOWN"]
 lx["A→D: Finish/retain intents under cleanup lease; never reset parent"]
 ly["A→A: No abort; reread claim, identity and intent"]
-lz["Note (A/D): K1/K2 parent writes and lease release require init fence<br>Storage observations alone authorize neither state changes nor aborts"]:::n
+lz["[A/D] K1/K2 parent writes and lease release require init fence<br>Storage observations alone authorize neither state changes nor aborts"]:::n
 ma["A→D: Find stale COMPLETING sessions and review-flagged sessions due for read-only checks<br>D→A: Completion candidates"]
 mb{"Loop: Each stale completion"}:::d
 mc(["Loop finished"]):::c
 md["A→D: Claim expired completion lease with DB time; advance owner version<br>Load saved generation, admission/repair state, call history and deadline"]
 me{"Outcome?"}:::d
 mf["A→A: Skip candidate, do not mutate storage"]
-mg["A→D: Preserve COMPLETING and flag internal inconsistency for operator review<br>Note (A/S): Do not submit completion or delete without verification inputs"]
+mg["A→D: Preserve COMPLETING and flag internal inconsistency for operator review<br>[A/S] Do not submit completion or delete without verification inputs"]
 mh["D→A: Owner/version, retained generation/storage identity and admission/repair state<br>A→D: If deadline reached, persist operator-review flag<br>and stop automatic completion submissions<br>A→S: Read final object attributes<br>S→A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN"]
 mi{"Outcome?"}:::d
 mj["A→A: Verify size, media metadata and provider checksum against saved manifest"]
 mk{"Outcome?"}:::d
-ml["A→D: Recover UPLOADED, job and outbox<br>Note (D): Fenced transaction, unique job and event<br>Clear review flag only after verified recovery"]
+ml["A→D: Recover UPLOADED, job and outbox<br>[D] Fenced transaction, unique job and event<br>Clear review flag only after verified recovery"]
 mm["A→D: Atomically mark upload and media FAILED<br>and persist exact DELETE_OBJECT cleanup intent<br>A→S: Attempt deletion of positively identified invalid object<br>A→D: Finish intent only if absence confirmed<br>otherwise retain cleanup pending with backoff"]
 mn["A→D: Keep COMPLETING and schedule non-destructive recheck"]
 mo["A→D: Preserve COMPLETING and objects, retain operator review<br>Schedule only non-destructive storage checks"]
@@ -423,8 +423,8 @@ nk["A→D: Recover UPLOADED, job and outbox"]
 nl["A→D: Atomically mark upload and media FAILED<br>and persist exact DELETE_OBJECT cleanup intent<br>A→S: Attempt deletion of positively identified invalid object<br>A→D: Finish intent only if absence confirmed<br>otherwise retain cleanup pending with backoff"]
 nm["A→D: Preserve COMPLETING and unresolved call intents<br>Do not fail while an earlier request may be in flight"]
 nn["A→D: Keep COMPLETING and schedule non-destructive recheck"]
-no["A→D: Preserve COMPLETING and retry non-destructive object lookup<br>Note (A/S): Do not inspect multipart state or delete any object"]
-np["Note (A/D): Recovery commits, reopening and review updates are fenced<br>Failed or uncertain database commits are reread and retried idempotently<br>Missing manifest is an internal inconsistency: flag review and preserve objects"]:::n
+no["A→D: Preserve COMPLETING and retry non-destructive object lookup<br>[A/S] Do not inspect multipart state or delete any object"]
+np["[A/D] Recovery commits, reopening and review updates are fenced<br>Failed or uncertain database commits are reread and retried idempotently<br>Missing manifest is an internal inconsistency: flag review and preserve objects"]:::n
 end
 
 subgraph process_L["L. Scheduled processing recovery and cleanup — independent workflow"]
@@ -432,12 +432,12 @@ nq(["L. Scheduled processing recovery and cleanup — independent workflow"]):::
 nr["A→D: Find expired PROCESSING candidates<br>D→A: Stale processing attempts"]
 ns{"Loop: Each stale processing attempt"}:::d
 nt(["Loop finished"]):::c
-nu["A→D: Recheck PROCESSING, expected expired version and shared limit atomically<br>Note (D): DB-time expiry; no count increment<br>Resolve unknown commits on primary before repeating transitions"]
+nu["A→D: Recheck PROCESSING, expected expired version and shared limit atomically<br>[D] DB-time expiry; no count increment<br>Resolve unknown commits on primary before repeating transitions"]
 nv{"Outcome?"}:::d
-nw["A→D: Fence expired attempt and create retry transaction<br>Note (D): Atomically mark RETRYING and create one due retry outbox event"]
-nx["A→D: Atomically mark FAILED and persist operator-review outcome<br>Create no retry event or attempt<br>Note (A/Q): Recovery owns no broker delivery and cannot reject one<br>Later duplicate deliveries observe FAILED and are acknowledged"]
+nw["A→D: Fence expired attempt and create retry transaction<br>[D] Atomically mark RETRYING and create one due retry outbox event"]
+nx["A→D: Atomically mark FAILED and persist operator-review outcome<br>Create no retry event or attempt<br>[A/Q] Recovery owns no broker delivery and cannot reject one<br>Later duplicate deliveries observe FAILED and are acknowledged"]
 ny["A→A: Reread unknown commit; bounded backoff during outage; no uncommitted publication"]
-nz["Note (A/S): Prefix sweeps may run while writes are unresolved; completion needs proof<br>Require abandoned/non-active target, closed writer, settled writes and a later full empty scan<br>Expiry/cancellation/timeout/quiet time cannot establish closure"]:::n
+nz["[A/S] Prefix sweeps may run while writes are unresolved; completion needs proof<br>Require abandoned/non-active target, closed writer, settled writes and a later full empty scan<br>Expiry/cancellation/timeout/quiet time cannot establish closure"]:::n
 oa["A→D: Find abandoned attempt prefixes<br>D→A: Non-active attempt IDs<br>A→D: Persist deduplicated DELETE_ATTEMPT_PREFIX intents<br>only for fenced, abandoned, non-active outputs"]
 ob{"Loop: Each abandoned attempt"}:::d
 oc(["Loop finished"]):::c
@@ -448,7 +448,7 @@ og{"Outcome?"}:::d
 oh["A→D: Fenced finish; recheck abandonment, active refs and scan proof"]
 oi["A→D: Retain intent; repeat sweeps with backoff; flag prolonged uncertainty"]
 oj["A→D: Retain intent for reconciliation without deleting"]
-ok["A→D: Claim due typed cleanup intents with a cleanup lease<br>Note (D): Includes cancellation, expiration, initialization orphans,<br>FAILED original deletions and abandoned output prefixes<br>D→A: Operation, exact target, cleanup identity and lease"]
+ok["A→D: Claim due typed cleanup intents with a cleanup lease<br>[D] Includes cancellation, expiration, initialization orphans,<br>FAILED original deletions and abandoned output prefixes<br>D→A: Operation, exact target, cleanup identity and lease"]
 ol{"Loop: Each leased cleanup intent"}:::d
 om(["Loop finished"]):::c
 on["A→D: Reconfirm cleanup lease and target eligibility"]
@@ -460,10 +460,10 @@ os["A→S: Delete exact positively identified invalid object and version<br>A→
 ot["A→S: Delete only abandoned/non-active prefix objects/versions<br>A→S: Full prefix scan; require prior writer-settlement proof to finish"]
 ou["S→A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN"]
 ov{"Outcome?"}:::d
-ow["A→D: Finish intent using cleanup lease<br>Clear cleanup_pending only when all target intents finished<br>Note (D): Cancellation becomes ABORTED, expiration becomes EXPIRED<br>Invalid media stays FAILED, cleanup does not republish or recover it"]
+ow["A→D: Finish intent using cleanup lease<br>Clear cleanup_pending only when all target intents finished<br>[D] Cancellation becomes ABORTED, expiration becomes EXPIRED<br>Invalid media stays FAILED, cleanup does not republish or recover it"]
 ox["A→D: Retain intent with bounded backoff and last outcome<br>Do not treat timeout or unknown result as deletion"]
 oy["A→D: Confirm separate abandoned-ID discovery lease before storage work<br>A→S: List all multipart pages for exact abandoned keys; include late UploadIds<br>S→A: Exact orphan UploadIds, confirmed absence, or UNKNOWN<br>A→D: Discovery-fenced: confirm abandonment, save exact abort intents<br>No parent reset; retain while old creates may finish"]
-oz["S→S: Lifecycle rule aborts old incomplete multipart uploads<br>Note (S): Final safety net for orphaned<br>multipart uploads<br>A→D: Archive old published outbox events<br>A→D: Report dead-letter jobs and durable operator-review outcomes<br>Note (A/S): Database state, S3 objects, processing attempts,<br>outbox events and RabbitMQ messages are reconciled idempotently"]
+oz["S→S: Lifecycle rule aborts old incomplete multipart uploads<br>[S] Final safety net for orphaned<br>multipart uploads<br>A→D: Archive old published outbox events<br>A→D: Report dead-letter jobs and durable operator-review outcomes<br>[A/S] Database state, S3 objects, processing attempts,<br>outbox events and RabbitMQ messages are reconciled idempotently"]
 end
 
 aa-->ab
@@ -682,7 +682,7 @@ hn-->|"Recheck"|hd
 ho-->|"Recheck"|hd
 hp-->hq
 hq-->hr
-hr-->|"Claim unresolved or database unavailable after bounded recovery"|hs
+hr-->|"Admission unavailable or claim unresolved after bounded recovery"|hs
 hr-->|"Job already READY or permanently FAILED"|ht
 hr-->|"Another worker owns a valid lease"|hu
 hr-->|"Confirmed expired PROCESSING attempt recoverable by L1"|hv
@@ -700,7 +700,7 @@ if-->|"Run / continue"|ih
 ih-->ii
 ii-->|"Renewal accepted"|ij
 ii-->|"Transient failure within operation, attempt and safe lease budgets"|ik
-ii-->|"Ownership lost or safe deadline reached"|il
+ii-->|"Ownership lost or stop cutoff reached"|il
 ij-->|"Recheck"|if
 ik-->|"Recheck"|if
 il-->|"Recheck"|if
@@ -717,8 +717,8 @@ is-->|"Source-metadata commit confirmed"|iu
 iu-->iv
 iv-->iw
 iw-->ix
-ix-->|"Generation operation fails or attempt cancelled"|iy
-ix-->|"Generation succeeds"|iz
+ix-->|"Generation, containment or output validation fails, or attempt cancelled"|iy
+ix-->|"Generation succeeds; sandbox stopped and outputs accepted"|iz
 iz-->ja
 ja-->|"Finished"|jb
 ja-->|"Run / continue"|jc
@@ -750,7 +750,7 @@ jr-->js
 js-->|"READY confirmed by resolution"|jt
 js-->|"Permanent invalid-media failure committed"|ju
 js-->|"Current retryable failure and retry transaction committed"|jv
-js-->|"Permanent operational failure or exhausted limit committed"|jw
+js-->|"Permanent operational failure, budget breach or exhausted limit committed"|jw
 js-->|"Confirmed terminal duplicate or recoverable stale ownership"|jx
 js-->|"Database/ownership outcome remains unresolved after bounded recovery"|jy
 jt-->jz
@@ -965,4 +965,4 @@ dh-. "All required parts uploaded and creator completes" .->eo
 
 ## Rebuild or verify
 
-Run `node video-upload-lifecycle/scripts/build-master-flowchart.mjs` from the repository root to regenerate this chart and its coverage report. Add `--check` to verify both files without changing them. The generator rejects unrecognized syntax, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.
+Run `node video-upload-lifecycle/scripts/build-master-flowchart.mjs` from the repository root to regenerate this chart and its coverage report. Add `--check` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.
