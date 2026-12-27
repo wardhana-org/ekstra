@@ -966,4 +966,4 @@ class cm,cn p;
 
 ## Rebuild or verify
 
-Run `node video-upload-lifecycle/scripts/build-master-flowchart.mjs` from the repository root to regenerate this chart and its coverage report. Add `--check` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.
+Run `node video-upload-lifecycle/scripts/build-master-flowchart.mjs` from the repository root to regenerate this chart and its coverage report. Add `--check` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements. It also checks every lifecycle Mermaid block's text limit and sequence semicolon encoding before writing artifacts. See the [render verification and reproduction commands](DIAGRAM_RENDER_CHECK.md) for the separate pinned-browser SVG smoke test.

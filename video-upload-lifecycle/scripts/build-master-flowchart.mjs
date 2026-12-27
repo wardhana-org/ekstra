@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { compactControls, shareTerminalResponses } from './compact-controls.mjs';
+import { checkDiagramText, decodeSequenceText, markdownFiles, MAX_DIAGRAM_TEXT } from './diagram-limits.mjs';
 
 // Parse the original control structure rather than reconstructing it from summaries.
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,7 +18,7 @@ let section = 'RULES';
 let inDiagram = false;
 const add = node => stack.at(-1).children.push(node);
 for (let index = 0; index < lines.length; index++) {
-  const text = lines[index].trim();
+  const text = decodeSequenceText(lines[index].trim());
   if (text === '```mermaid') { inDiagram = true; continue; }
   if (text === '```' && inDiagram) { inDiagram = false; continue; }
   if (!inDiagram || !text || text === 'sequenceDiagram') continue;
@@ -127,7 +128,7 @@ function emit(record, incoming) {
   if (record.type === 'message' || record.type === 'note' || record.type === 'section') {
     let label = record.text;
     // Compact routing preserves both actors; a single actor denotes a self-message.
-    // Keep the source message verbatim, including in ordered action nodes.
+    // Keep decoded source message text, including in ordered action nodes.
     if (record.type === 'message') {
       const route = record.from === record.to ? shortActors.get(record.from) : `${shortActors.get(record.from)}→${shortActors.get(record.to)}`;
       label = `${route}:${label}`;
@@ -385,7 +386,7 @@ const classStatements = Object.entries(styleNames).flatMap(([style, name]) => {
 });
 const diagram = `${blocks.join('\n')}\n${edges.join('\n')}\n${classStatements.join('\n')}`.replace(/"[^"]*"|\b[A-Za-z_]\w*\b/g,
   token => token.startsWith('"') ? token : compactIDs.get(token) ?? token);
-const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
+const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements. It also checks every lifecycle Mermaid block's text limit and sequence semicolon encoding before writing artifacts. See the [render verification and reproduction commands](DIAGRAM_RENDER_CHECK.md) for the separate pinned-browser SVG smoke test.\n`;
 for (const record of records.filter(value => value.type !== 'end')) {
   if (!markdown.includes(escape(record.text))) throw new Error(`Source content not present in flowchart: L${record.line}`);
   if (['message', 'note', 'section'].includes(record.type) &&
@@ -397,7 +398,13 @@ for (const { from, to } of edgeTargets) {
   if (!metadata.has(from) || !metadata.has(to)) throw new Error(`Undefined edge endpoint: ${from} -> ${to}`);
 }
 const mermaidText = markdown.match(/```mermaid\n([\s\S]*?)```/)[1];
-if (edges.length >= 500 || mermaidText.length >= 50000) throw new Error(`Full diagram exceeds standard Mermaid size limits: ${edges.length} edges, ${mermaidText.length} characters.`);
+if (edges.length >= 500 || mermaidText.length >= MAX_DIAGRAM_TEXT) throw new Error(`Full diagram exceeds standard Mermaid size limits: ${edges.length} edges, ${mermaidText.length} characters.`);
+// Validate every lifecycle block, not just the generated master. Validate the
+// new master in memory before writing either generated artifact.
+const diagramChecks = checkDiagramText(markdown, 'MASTER_FLOWCHART.md');
+for (const filename of markdownFiles(directory).filter(name => name !== path.join(directory, 'MASTER_FLOWCHART.md'))) {
+  diagramChecks.push(...checkDiagramText(fs.readFileSync(filename, 'utf8'), path.relative(directory, filename)));
+}
 const nodeSourceMap = [...compactIDs].map(([original, compact]) => {
   const sourceLines = [...sourceNodes].filter(([, id]) => id === original).map(([line]) => `L${line}`);
   return `| ${compact} | ${sourceLines.join(', ') || 'Synthetic control, trigger, or scope node'} |`;

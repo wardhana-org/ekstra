@@ -755,7 +755,7 @@ The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1
 | R1: cancellation during initialization | Contract specified in D1 and the shared cancellation claim; database/storage race tests remain implementation acceptance requirements. |
 | R2: bounded resume error handling | C3/C4 specify bounded complete listing, authoritative-state rereads and safe 409/503 outcomes without replacement identities or lifecycle/quota mutations; runtime acceptance tests remain pending. |
 | R3: canonical inspection prerequisite guards | Canonical G now branches explicitly before dependent checksum/probe/metadata work, matching G3; existing H4/quarantine policy is unchanged. |
-| R4: original sequence text-size validation | Open; the master-size guard does not yet cover the original sequence. |
+| R4: original sequence text-size validation | Two-space nesting and sequence semicolon encoding preserve decoded statements; every lifecycle Mermaid block has strict text/encoding checks. All 47 blocks passed pinned-browser SVG rendering; see [verification](DIAGRAM_RENDER_CHECK.md). |
 
 ## Configuration still deferred
 

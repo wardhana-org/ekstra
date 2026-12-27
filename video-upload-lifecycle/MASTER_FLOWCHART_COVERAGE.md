@@ -8,7 +8,7 @@ The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract)
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
-Original source SHA-256 (LF normalized): `9dbd90fe124b6faf3a20c60cc49f579ee06142f6b1c17c275aa73e483653f4fa`.
+Original source SHA-256 (LF normalized): `a2cb8d7eeeec1e4aba46101db3605524351558c3b0bf6cefd8011eda1ded591a`.
 
 | Process | Messages | Notes and section markers | Control statements, including branches and ends |
 | --- | ---: | ---: | ---: |
