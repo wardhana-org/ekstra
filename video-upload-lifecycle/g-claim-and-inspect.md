@@ -69,6 +69,8 @@ A renewal error can race with a successful READY commit. The coordinator confirm
 
 ## G3. Hash and inspect the source
 
+The canonical sequence uses the same explicit prerequisite branches below: incomplete input skips checksum persistence and parsing; an unconfirmed checksum write skips ffprobe; unconfirmed native stop skips metadata collection/validation and dependent H stages. Each path rejoins the existing H4/coordinator policy while G2 remains responsible for renewal. These are existing safety requirements, not new failure dispositions.
+
 ```mermaid
 flowchart TD
     Inspect["Optional progress INSPECTING"] --> Download["Read original into capped private staging<br/>Verify actual expected bytes; hash while reading"]

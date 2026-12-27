@@ -497,67 +497,79 @@ sequenceDiagram
             W->>W: Stop renewal when attempt context ends
         and Fenced processing attempt
             W->>D: Optional progress INSPECTING
-            W->>S: Read original into capped private staging; verify complete expected bytes
+            W->>S: Read/hash original into capped staging; check expected bytes
             S-->>W: Complete stream or operational failure
-            W->>W: Calculate full-source SHA-256 while reading
-            W->>D: Persist canonical checksum under worker fence
-            Note over W,P: P: no network/secrets; non-root, read-only source and quota-backed scratch<br/>Enforce CPU/RAM/swap/PIDs/FD/disk/inode/log/wall-time profiles before parsing<br/>W stages bytes; P results untrusted; prove P stopped before collection<br/>Confirmed budget breach: permanent operational FAILED, safe limit reason, no retry<br/>Unknown stop: quarantine slot/workspace; pause intake
-            W->>P: Run ffprobe in restricted local-file sandbox
-            P-->>W: Bounded untrusted JSON; obtain runtime evidence independently
-            W->>W: Confirm runtime stop; validate bounded probe schema and media policy
-            Note right of W: Hashing is separate from media inspection<br/>Check container, codecs, duration, dimensions, frame rate and audio
+            alt Source incomplete, unknown or wrong byte count
+                W->>W: Discard partial digest; H4; no checksum save or parsing
+            else Complete source confirmed
+                W->>W: Finalize full-source SHA-256
+                W->>D: Persist canonical checksum under worker fence
+                alt Checksum commit failed or unresolved
+                    W->>W: H4 resolves required write; no probe until confirmed
+                else Checksum commit confirmed
+                    Note over W,P: P: no network/secrets; non-root, read-only source and quota-backed scratch<br/>Enforce CPU/RAM/swap/PIDs/FD/disk/inode/log/wall-time profiles before parsing<br/>W stages bytes; P results untrusted; prove P stopped before collection<br/>Confirmed budget breach: permanent operational FAILED, safe limit reason, no retry<br/>Unknown stop: quarantine slot/workspace; pause intake
+                    W->>P: Run ffprobe in restricted local-file sandbox
+                    P-->>W: Bounded untrusted JSON; runtime evidence obtained independently
+                    W->>W: Check trusted whole-invocation stop evidence
+                    alt Native stop unconfirmed
+                        W->>W: Quarantine charged slot/workspace; pause intake; H4; no metadata collection
+                    else Native stop confirmed
+                        W->>W: Validate bounded probe schema and media policy
+                        Note right of W: Hashing differs from inspection; validate container/codecs/duration/dimensions/frame rate/audio
+                        alt Probe/media validation failed
+                            W->>W: Classify failure for H4; skip dependent processing
+                            Note over W,D: Invalid media requires evidence; tool exit alone is insufficient<br/>Downloads, temp disk and execution faults are operational
+                        else Source inspection accepted
+                            W->>D: Persist source metadata under worker fence; H starts only after confirmation
 
-            alt Invalid source or read/inspection/required-write failure
-                W->>W: Classify failure for H4; skip dependent processing
-                Note over W,D: Invalid media requires evidence; tool exit alone is insufficient<br/>Downloads, temp disk and execution faults are operational
-            else Source inspection accepted
-                W->>D: Persist source metadata under worker fence; H starts only after confirmation
+                            alt Source-metadata commit failed or unresolved
+                                W->>W: Resolve required write in H4; skip H until confirmed
+                            else Source-metadata commit confirmed
+                                Note over W,S: H. Transcode and generate attempt-specific outputs
 
-                alt Source-metadata commit failed or unresolved
-                    W->>W: Resolve required write in H4; skip H until confirmed
-                else Source-metadata commit confirmed
-                    Note over W,S: H. Transcode and generate attempt-specific outputs
+                                W->>D: Optional progress TRANSCODING
+                                W->>W: Select output renditions
+                                W->>P: Transcode video and audio under the enforced profile
+                                W->>P: Generate HLS master and rendition playlists
+                                W->>P: Generate poster and thumbnails
+                                P-->>W: Untrusted artifacts/result; runtime must confirm sandbox stopped
+                                W->>W: Collect only after trusted stop proof; seal safe files; reject paths/links
 
-                    W->>D: Optional progress TRANSCODING
-                    W->>W: Select output renditions
-                    W->>P: Transcode video and audio under the enforced profile
-                    W->>P: Generate HLS master and rendition playlists
-                    W->>P: Generate poster and thumbnails
-                    P-->>W: Untrusted artifacts/result; runtime must confirm sandbox stopped
-                    W->>W: Collect only after trusted stop proof; seal safe files; reject paths/links
+                                alt Generation, containment or output validation fails, or attempt cancelled
+                                    W->>W: Classify failure for H4; skip upload and finalization
+                                else Generation succeeds; sandbox stopped and outputs accepted
+                                    W->>D: Optional progress UPLOADING_OUTPUTS
+                                    W->>D: Cover target/version/retry footprint before writes; quota failure uses H4
+                                    loop Each required rendition or artifact
+                                        W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
+                                        alt Artifact stored
+                                            S-->>W: Upload successful
+                                        else Storage failure
+                                            S-->>W: Upload error; required output incomplete
+                                        end
+                                    end
+                                    W->>D: Optional progress VERIFYING_OUTPUTS
+                                    W->>S: Verify attempt output inventory
+                                    S-->>W: FOUND inventory, CONFIRMED_NOT_FOUND, or UNKNOWN
+                                    W->>W: Validate HLS manifests and references
 
-                    alt Generation, containment or output validation fails, or attempt cancelled
-                        W->>W: Classify failure for H4; skip upload and finalization
-                    else Generation succeeds; sandbox stopped and outputs accepted
-                        W->>D: Optional progress UPLOADING_OUTPUTS
-                        W->>D: Cover target/version/retry footprint before writes; quota failure uses H4
-                        loop Each required rendition or artifact
-                            W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
-                            alt Artifact stored
-                                S-->>W: Upload successful
-                            else Storage failure
-                                S-->>W: Upload error; required output incomplete
+                                    alt Inventory FOUND and all required outputs verify
+                                        W->>D: Optional progress FINALIZING
+                                        W->>D: Quota-first capture output bytes with READY/active prefix/metadata under worker fence
+                                        alt READY commit confirmed
+                                            D-->>W: READY committed
+                                        else Confirmed rollback and same attempt remains authorized
+                                            W->>W: Bounded finalization retry using verified outputs; unresolved result uses H4
+                                        else Confirmed ownership rejection
+                                            W->>W: Stop; preserve outputs; H4 verifies durable continuation
+                                        else Commit response lost or database error
+                                            W->>W: Preserve outputs; H4 resolves transaction on primary before any retry
+                                        end
+                                    else Output absent, invalid, or lookup UNKNOWN
+                                        W->>W: Classify operational/output failure for H4
+                                    end
+                                end
                             end
-                        end
-                        W->>D: Optional progress VERIFYING_OUTPUTS
-                        W->>S: Verify attempt output inventory
-                        S-->>W: FOUND inventory, CONFIRMED_NOT_FOUND, or UNKNOWN
-                        W->>W: Validate HLS manifests and references
-
-                        alt Inventory FOUND and all required outputs verify
-                            W->>D: Optional progress FINALIZING
-                            W->>D: Quota-first capture output bytes with READY/active prefix/metadata under worker fence
-                            alt READY commit confirmed
-                                D-->>W: READY committed
-                            else Confirmed rollback and same attempt remains authorized
-                                W->>W: Bounded finalization retry using verified outputs; unresolved result uses H4
-                            else Confirmed ownership rejection
-                                W->>W: Stop; preserve outputs; H4 verifies durable continuation
-                            else Commit response lost or database error
-                                W->>W: Preserve outputs; H4 resolves transaction on primary before any retry
-                            end
-                        else Output absent, invalid, or lookup UNKNOWN
-                            W->>W: Classify operational/output failure for H4
                         end
                     end
                 end
