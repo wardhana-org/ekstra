@@ -24,8 +24,8 @@ sequenceDiagram
     Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, admitted S/P and metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
     Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent<br/>Quota: platform-first ledger/state; capture S/outputs; proof-only release
-    Note over A,D: Parent: current init ID/version/owner/expiry<br/>History: immutable ID/provider/bucket/key; observed UploadIds
-    Note over A,D: Init fence: current ID/version/owner, DB-time valid lease, eligible state<br/>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br/>Abandonment is irreversible
+    Note over A,D: Parent: init ID/version/owner/lease; fixed expires_at<br/>History: immutable ID/provider/bucket/key; observed UploadIds
+    Note over A,D: Init fence: current ID/version/owner/state; DB-time lease and expires_at valid<br/>Retry atomically abandons old ID, switches new ID/key and advances ownership<br/>Irreversible abandonment; never extend expires_at
     Note over A,S: Selection is not ownership; no transaction spans storage calls<br/>History cannot promote/reset parent<br/>Init abort needs durable abandonment and exact-target intent
 
     Note over C,S: A. Initialize upload
@@ -57,10 +57,10 @@ sequenceDiagram
             alt Idempotency or new-draft preconditions rejected
                 D-->>A: Request/hash, permission, draft or version conflict
                 A-->>C: 409 conflict, 404 missing draft or 403 denied
-            else Existing usable or completed session
+            else Existing usable/completed or overdue/pending/terminal reservation
                 D-->>A: Existing upload and current state
                 A-->>C: Existing session or terminal result
-            else Existing initialization lease is active
+            else Unexpired reservation and initialization lease active
                 D-->>A: Initialization already in progress
                 A-->>C: 202 Initialization pending
             else New or retryable initialization claimed
@@ -68,10 +68,10 @@ sequenceDiagram
                 A->>A: Generate unique initialization attempt ID
                 A->>A: Build attempt-specific private object key
                 Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
-                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: hold S+O with media/upload, S/P, required PRIMARY, next content version
+                A->>D: Commit: init-fenced abandon/switch ID/key/version/lease;<br/>new: fixed DB-time expires_at, S+O hold, media/upload, S/P, required PRIMARY, next content version
                 D-->>A: Committed attempt ID/key, init version, owner and expiry
                 Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
-                Note over A,D: Close transactions before replies/storage<br/>Unknown commit: reread; no storage without confirmed claim
+                Note over A,D: Close transactions before replies/storage; confirm qualification/fence before dispatch<br/>Unknown commit: primary resolve, no storage<br/>Overdue: D2; preserve late IDs, no init/save
 
                 A->>S: CreateMultipartUpload
                 Note right of A: Attempt-specific object key<br/>and configured checksum algorithm
@@ -95,17 +95,17 @@ sequenceDiagram
                     else Initialization save rejected by fencing
                         A->>D: Save late UploadId in history<br/>If abandoned, save exact ABORT_MULTIPART intent
                         Note over A,S: No abort of active attempts; no parent reset<br/>Unknown save: reconcile
-                        A-->>C: 202 Initialization pending
+                        A-->>C: Current pending/unavailable state
                     else Database response is absent or ambiguous
                         D-->>A: Commit outcome unknown
                         A->>D: Serialized primary reread: resolve prior save before abandonment
 
-                        alt Exact UploadId saved for current UPLOADING attempt
+                        alt Exact UploadId saved for current unexpired UPLOADING attempt
                             D-->>A: Session UPLOADING
                             A-->>C: Upload/media IDs, reserved content version, part size/expiry
-                        else Obsolete attempt or another active owner
+                        else Obsolete/overdue/pending or another active owner
                             A->>D: Save history; cleanup only if abandoned<br/>No parent overwrite/active-attempt abort
-                            A-->>C: 202 Initialization pending
+                            A-->>C: Current pending/unavailable state
                         else UploadId absent; init fence permits abandonment
                             D-->>A: Attempt has no UploadId
                             A->>D: Atomically abandon under init fence, set parent retryable,<br/>persist exact ABORT_MULTIPART intent
@@ -150,7 +150,7 @@ sequenceDiagram
             A-->>C: Current state or 503; no part URL
         else Session active
             A->>A: Validate part range; derive exact bytes
-            A-->>C: Size-bound URLs/expectedBytes/headers; invalid range: 400
+            A-->>C: Size-bound URLs/expectedBytes/headers; expiry capped at reservation deadline; invalid range: 400
 
             loop Each part, possibly in parallel
                 C->>S: PUT exact bytes/checksum
@@ -179,7 +179,7 @@ sequenceDiagram
 
         C->>A: GET /uploads/incomplete
         A->>A: Authenticate creator
-        A->>D: Find creator's resumable sessions
+        A->>D: Find creator's unexpired UPLOADING sessions
         D-->>A: Incomplete upload sessions
         A-->>C: Resume options
 
@@ -188,7 +188,7 @@ sequenceDiagram
         C->>A: POST /uploads/{uploadId}/resume
         Note right of C: Size, lastModified and sampled SHA-256<br/>from beginning, middle and end<br/>Filename is informational
 
-        A->>D: Load stored fingerprint and session
+        A->>D: Authorize unexpired UPLOADING; load fingerprint/session
         D-->>A: Fingerprint, key, UploadId, part size
         A->>A: Compare resume fingerprint<br/>with the stored fingerprint
         Note over A: Fingerprint prevents accidental mismatch<br/>It is not an integrity guarantee
@@ -259,31 +259,18 @@ sequenceDiagram
     end
 
     opt Scheduled upload expiration
-        A->>D: Find expired UPLOADING sessions
+        A->>D: Find INITIALIZING/INITIALIZING_RETRYABLE/UPLOADING past fixed expires_at
         D-->>A: Expiration candidates
 
         loop Each expiration candidate
-            A->>D: Guarded transition to EXPIRE_PENDING
-            Note right of D: Set cleanup_pending = true<br/>Persist ABORT_MULTIPART intent in the same transaction
+            A->>D: Recheck current ID/version, eligible state and DB-time deadline;<br/>EXPIRE_PENDING, invalidate init owner, cleanup_pending=true
+            Note right of D: Abandon current init only; retain history/unresolved creates<br/>Known IDs: exact abort intents; unknown: discovery<br/>Active lease never extends deadline; exclude COMPLETING; no automatic quota release
 
             alt Transition accepted
                 D-->>A: Session reserved for expiration
-                A->>S: Abort exact UploadId under confirmed cleanup claim
-                S-->>A: Abort result
-                A->>S: Inspect exact multipart UploadId
-
-                alt CONFIRMED_NOT_FOUND
-                    S-->>A: Multipart upload definitively absent
-                    A->>D: Quota-first intent/session gate for EXPIRED; proof-only credit
-                else VERIFIED_EXISTS
-                    S-->>A: Multipart upload still exists
-                    A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
-                else UNKNOWN
-                    S-->>A: Storage result is inconclusive
-                    A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
-                end
-            else State changed concurrently
-                D-->>A: Skip candidate
+                A->>A: L3: D3 for known IDs; discovery otherwise<br/>Full session gate for EXPIRED; unknown stays pending
+            else State/attempt changed or commit unknown
+                D-->>A: Reread/reselect on primary; honor newer state<br/>No cleanup without confirmed intent/claim
             end
         end
     end
@@ -294,12 +281,12 @@ sequenceDiagram
     Note right of C: Ordered part numbers,<br/>opaque ETags and part checksums
     A->>A: Authenticate creator and validate manifest syntax
     A->>D: Authorize and claim completion; save manifest/hash for a new generation
-    Note right of D: Guard UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br/>Advance owner version; retain saved generation and admission/repair state<br/>Record owner, expiry and reconciliation deadline
+    Note right of D: Guard unexpired UPLOADING to COMPLETING, or reclaim expired COMPLETING lease<br/>Advance owner version; retain saved generation and admission/repair state<br/>Record owner, lease expiry and separate reconciliation deadline; D2 excludes COMPLETING
     D-->>A: State, saved manifest/storage identity,<br/>generation, owner version and admission/repair/review state
 
     alt Upload already UPLOADED or processing
         A-->>C: Existing media ID and status
-    else Upload ABORTED, EXPIRED, or FAILED
+    else Overdue UPLOADING or CANCEL_PENDING/EXPIRE_PENDING/ABORTED/EXPIRED/FAILED
         A-->>C: Upload cannot be completed
     else Submitted manifest conflicts with active saved manifest
         A-->>C: 409 Completion manifest conflict
@@ -635,12 +622,12 @@ sequenceDiagram
 
     Note over A,S: K. Scheduled upload reconciliation — independent workflow
 
-    A->>D: Select current INITIALIZING/INITIALIZING_RETRYABLE IDs<br/>with expired/released leases; not ownership
+    A->>D: Select unexpired INITIALIZING/INITIALIZING_RETRYABLE IDs<br/>with expired/released leases; overdue reservations go to D2
     D-->>A: Candidate upload IDs and expected attempt identities
     Note over A,D: Exclude active leases and UPLOADING/later states<br/>Abandoned history uses L discovery, never parent recovery
 
-    loop Each expired initialization attempt
-        A->>D: Claim expected current eligible ID: DB-time expired/released lease<br/>Increment version; assign owner/expiry
+    loop Each lease-expired initialization candidate
+        A->>D: Claim current eligible ID: DB-time reservation valid, lease expired/released<br/>Advance version/owner/lease; retain expires_at
         D-->>A: Confirmed claim and exact attempt, or rejected/unknown
         alt Claim rejected or outcome unknown
             A->>A: Skip; reread unknown claims before work
@@ -687,7 +674,7 @@ sequenceDiagram
         end
         end
     end
-    Note over A,D: K1/K2 parent writes and lease release require init fence<br/>Storage observations alone authorize neither state changes nor aborts
+    Note over A,D: K1/K2 writes require init fence; deadline crossed: retain observations, route D2<br/>Storage results alone grant no state change/abort
 
     A->>D: Find stale COMPLETING sessions and review-flagged sessions due for read-only checks
     D-->>A: Completion candidates
@@ -849,10 +836,10 @@ sequenceDiagram
         end
     end
 
-    A->>D: Confirm separate abandoned-ID discovery lease before storage work
+    A->>D: Claim separate abandoned-ID discovery lease, including D2-retired no-ID attempts
     A->>S: List all multipart pages for exact abandoned keys; include late UploadIds
     S-->>A: Exact orphan UploadIds, confirmed absence, or UNKNOWN
-    A->>D: Discovery-fenced: confirm abandonment, save exact abort intents<br/>No parent reset; retain while old creates may finish
+    A->>D: Discovery-fenced: confirm abandonment, save exact abort intents<br/>No parent reset; retain until all prior senders/creates conclusively closed
     A->>D: Scheduled session/quota-release recheck, even for terminal parents/no due intents;<br/>session gate; proof-only quota credit under ledger/proof guards
 
     S->>S: Lifecycle rule aborts old incomplete multipart uploads
@@ -881,6 +868,7 @@ deployment remain deferred. Before implementation, select and verify:
 - the MinIO-supported multipart checksum algorithm and capabilities;
 - the byte ranges and sample size used by the browser resume fingerprint;
 - lease durations, renewal intervals and reconciliation windows based on measured processing times;
+- a finite fixed reservation lifetime from first admission, never extended by retry/recovery/resume;
 - one maximum total processing-attempt count and retry backoff policy;
 - cleanup retry schedules and the internal operator-review reporting destination; and
 - RabbitMQ exchange, queue, and routing-key names.

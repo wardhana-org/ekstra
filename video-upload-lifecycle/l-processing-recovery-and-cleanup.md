@@ -126,7 +126,7 @@ flowchart TD
     Resolve -->|Newer conflicting state or unresolved| Hold
 ```
 
-Partial credit requires independently proven entries. A finished intent or ABORTED/EXPIRED/FAILED/READY alone cannot release a writer hold or retained version. In particular, the multipart settlement proof remains follow-up finding 4: do not turn an abort/NoSuchUpload observation into quota credit. Missing initialization expiry remains finding 3, so an unresolved reservation stays charged. Preserve the ledger, target history and proof provenance until safely accounted; no retry cap or operator-review flag creates free capacity. This pass adds no new service, queue or public status.
+Partial credit requires independently proven entries. A finished intent or ABORTED/EXPIRED/FAILED/READY alone cannot release a writer hold or retained version. In particular, the multipart settlement proof remains follow-up finding 4: do not turn an abort/NoSuchUpload observation into quota credit. D2's initialization expiry closes admission but leaves unresolved holds charged under the [expiry contract](README.md#initialization-reservation-expiry-contract). Preserve the ledger, target history and proof provenance until safely accounted; no retry cap or operator-review flag creates free capacity. This pass adds no new service, queue or public status.
 
 Keep original/generated objects and retained versions charged until their appropriate evidence is conclusive. A storage copy reused by two drafts has one charge; draft removal is not physical deletion. Record account balances, denials, deferred processing, hold ages, drift and unresolved transitions through existing diagnostics/L4 operator reporting. PostgreSQL acceptance and MinIO evidence tests remain future implementation requirements.
 
@@ -134,7 +134,7 @@ Keep original/generated objects and retained versions charged until their approp
 
 ```mermaid
 flowchart TD
-    Find["Find durably abandoned initialization attempts<br/>Claim separate discovery lease and version"] --> Guard{"Discovery claim confirmed?"}
+    Find["Find durably abandoned initialization attempts, including D2-expired reservations with no known ID<br/>Claim separate discovery lease and version"] --> Guard{"Discovery claim confirmed?"}
     Guard -->|No or unknown| Stop["Skip storage work; reread unknown claim"]
     Guard -->|Yes| List["List all multipart pages and filter exact historical key<br/>Include exact UploadIds from late initializer responses"]
     List --> Persist["Under discovery fence, recheck irreversible abandonment<br/>Persist deduplicated exact ABORT_MULTIPART intents"]
@@ -146,7 +146,11 @@ flowchart TD
 
 This job handles old initialization attempt A even while current attempt B has an active lease or is UPLOADING. An active **parent** does not protect an irreversibly abandoned **historical target** from cleanup; another owner of the same non-abandoned attempt does. Discovery and cleanup have their own ownership fences and never claim the parent's initialization lease.
 
+D2 also feeds this pass when it retires INITIALIZING/INITIALIZING_RETRYABLE: retain the former current attempt and every older unresolved attempt, even with zero known UploadIds or zero due intents. Expired parent state never suppresses discovery or discards late create/issuer reports. Exact late IDs are durably recorded/deduplicated into cleanup work under the existing parent/discovery serialization, with no parent revival. L3's independent pending-session scan can finish EXPIRE_PENDING after conclusive discovery closure without needing an abort that never had a target.
+
 A single empty listing or completion of all currently known intents does not settle an unresolved CreateMultipartUpload request: its UploadId might appear later. Keep the historical record and repeat discovery until terminal evidence or a documented provider/lifecycle guarantee settles that uncertainty. A retry must not erase A's discovery work. Storage lifecycle housekeeping remains the final safety net. Do not report all initialization cleanup complete while such discovery remains unresolved.
+
+Closure includes all senders admitted before expiry: prove they can no longer dispatch/retry and settle every issued create, or retain a verified provider guarantee covering those possibilities. Elapsed reservation/lease deadlines, presumed crashes, retry caps or lifecycle configuration alone are insufficient. Keep bounded discovery/backoff and operator visibility while uncertain; quota release has its own evidence guards even after session finalization.
 
 Discovery updates participate in parent-first serialization while retaining their own fence and writing only historical records. L3's separate session finalizer observes that progress; it may finalize only an expected CANCEL_PENDING/EXPIRE_PENDING parent after the complete aggregate check. Settling discovery alone never resets an active parent or clears the session flag.
 

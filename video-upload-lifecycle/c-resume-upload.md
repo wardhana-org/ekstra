@@ -4,6 +4,8 @@
 
 **Trigger:** The browser closes or the connection is interrupted while the session remains `UPLOADING`. This is an optional path, not a required step after B.
 
+Offer/resume only currently authorized, unexpired UPLOADING reservations using database time and the original fixed `expires_at`. Resume never extends that deadline; overdue eligible sessions go to D2, and pending/terminal sessions return their current unavailable outcome. New part permissions always recheck B1; resume cannot bypass the [expiry contract](README.md#initialization-reservation-expiry-contract).
+
 ## C1. Find a resumable session
 
 ```mermaid

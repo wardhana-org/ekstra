@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    Find["Select current INITIALIZING or INITIALIZING_RETRYABLE attempts<br/>with expired or released leases"] --> Claim["Atomically claim expected current attempt in eligible parent state<br/>Require expired or released lease using database time<br/>Increment init version; assign owner and expiry"]
+    Find["Select unexpired INITIALIZING or INITIALIZING_RETRYABLE reservations<br/>whose current attempt lease is expired or released"] --> Claim["Atomically claim expected current attempt in eligible parent state<br/>Require DB-time unexpired reservation and expired/released lease<br/>Increment init version; assign owner and lease expiry without extending reservation"]
     Claim --> Result{"Claim commit confirmed?"}
     Result -->|No or unknown| Skip["Skip storage work; reread unknown claims"]
     Result -->|Yes| Known{"Exact S3 UploadId stored?"}
@@ -16,9 +16,11 @@ flowchart TD
     Known -->|No| K2["Continue K2 with claim and exact key"]
 ```
 
-Selection is only a hint. A creator retry can replace the selected attempt before the claim, or another reconciler can claim it first. Only one conditional transaction can acquire the current ownership version. Exclude active leases and UPLOADING or later states. If a lease expires during inspection, renew under the same fence or stop; a storage result does not extend ownership.
+Selection is only a hint. A creator retry can replace the selected attempt before the claim, or another reconciler can claim it first. Only one conditional transaction can acquire the current ownership version. Exclude active leases and UPLOADING or later states from ordinary initialization recovery. Due reservation deadlines go to [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration), which may retire initialization even if its ownership lease is active. If a lease expires during inspection, renew under the same fence or stop; a storage result does not extend ownership or the fixed reservation deadline.
 
 Every K1/K2 parent update, retry marker and lease release requires the [initialization fence](README.md#initialization-ownership-and-history). Zero affected rows means ownership was lost; an unknown commit requires a serialized primary reread before acting. Never fall back to an update by upload ID alone.
+
+Check the [fixed reservation deadline](README.md#initialization-reservation-expiry-contract) at claim and again at each mutation. If it passes while K inspects/lists MinIO, preserve exact observations but do not promote, mark retryable, renew or extend the reservation. Route the current candidate to D2 for its separate guarded retirement. A stale K selection or storage result cannot expire an unchecked successor. K1/K2 never replace D2's retirement/abandonment transaction or revive EXPIRE_PENDING/EXPIRED.
 
 ## K1. Recover initialization with a known S3 UploadId
 
@@ -26,7 +28,7 @@ Every K1/K2 parent update, retry marker and lease release requires the [initiali
 flowchart TD
     Claim["Confirmed initialization claim with exact stored identity"] --> Inspect["Inspect exact UploadId"]
     Inspect --> Result{"Storage result?"}
-    Result -->|Exists| Recover["Init-fenced recovery to UPLOADING<br/>Confirm commit before treating session as usable"]
+    Result -->|Exists| Recover["Init-fenced recovery to UPLOADING only before fixed reservation deadline<br/>Confirm commit before treating session as usable"]
     Result -->|Definitively absent| Retry["Init-fenced INITIALIZING_RETRYABLE and lease release"]
     Result -->|Unknown| Preserve["Preserve state; do not abort<br/>Init-fenced retry scheduling and lease release"]
 ```

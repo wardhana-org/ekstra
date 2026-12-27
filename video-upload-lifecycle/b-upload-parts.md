@@ -15,15 +15,17 @@ flowchart TD
     State -->|Unauthorized| Deny["Return 403"]
     State -->|Expired, aborted, or failed| Unavailable["Return session unavailable"]
     State -->|Not UPLOADING| Current["Return current state"]
-    State -->|Active and UPLOADING| Validate["Validate requested part numbers<br/>Derive exact bytes from the immutable server plan"]
+    State -->|Unexpired and UPLOADING| Validate["Validate requested part numbers<br/>Derive exact bytes from the immutable server plan"]
     Validate --> Parts{"Valid part request?"}
     Parts -->|No| Invalid["400 invalid part request; no URL"]
     Parts -->|Yes| Qualified{"Current MinIO/SDK configuration qualified for exact-size enforcement?"}
     Qualified -->|No or unknown| Disabled["503 upload temporarily unavailable; no URL<br/>Preserve the existing session"]
     Qualified -->|Yes| Hold{"Original quota hold remains valid for this reservation?"}
     Hold -->|No or unknown| Disabled
-    Hold -->|Yes| URLs["Return short-lived exact-size permissions<br/>partNumber, expectedBytes, url and requiredHeaders"]
+    Hold -->|Yes| URLs["Recheck unexpired UPLOADING; return short-lived exact-size permissions<br/>Expiry no later than fixed reservation deadline<br/>partNumber, expectedBytes, url and requiredHeaders"]
 ```
+
+Serialize the permission-admission check with D2 on the parent and use current database time. Preserve the fixed reservation deadline; if the qualified signing path cannot issue a usable permission expiring no later than it, issue no URL. Previously admitted permissions/in-flight requests can still outlive a later state change and retain their settlement/quota obligations.
 
 ## B2. Upload each part and handle retries
 
@@ -45,7 +47,7 @@ Repair after a completion mismatch is available only once the [E3/K3 reopening g
 
 ## Enforced part-size contract
 
-This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); neither contract implements a runtime service/migration or resolves initialization expiry/multipart-abort settlement.
+This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); initialization expiry follows the [fixed-deadline contract](README.md#initialization-reservation-expiry-contract). These specifications add no runtime service/migration; multipart-abort settlement remains open.
 
 ### Persist an immutable server-owned size plan
 

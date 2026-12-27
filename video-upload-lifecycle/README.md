@@ -12,9 +12,11 @@ This records the provider choice only. MinIO distribution, server/SDK versions, 
 
 The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies exact per-part bytes, common URL/retry/resume rules and completion checks. Direct uploads must stay disabled until the chosen MinIO/SDK path proves enforcement. Follow-up finding 1 remains **control specified; MinIO qualification pending**, not verified resolved.
 
-The [platform quota contract](a-initialize-upload.md#platform-quota-contract) specifies follow-up finding 2's atomic admission, original/output accounting and proof-based release. It is **atomic quota contract specified; implementation and database acceptance tests pending**. Quota counts original/generated payloads and retained versions/data, with bounded output capacity reserved upfront. Findings 3–4 remain open; unproven cleanup keeps its quota holds.
+The [platform quota contract](a-initialize-upload.md#platform-quota-contract) specifies follow-up finding 2's atomic admission, original/output accounting and proof-based release. It is **atomic quota contract specified; implementation and database acceptance tests pending**. Quota counts original/generated payloads and retained versions/data, with bounded output capacity reserved upfront. Unproven cleanup keeps its quota holds, including after the expiry specified below.
 
 Per-platform allowances, finite output/write-footprint budgets and quota-deferral/reconciliation backoff must be configured before quota admission is enabled. This introduces no quota-management API or chosen production limits.
+
+The [initialization reservation expiry contract](#initialization-reservation-expiry-contract) specifies follow-up finding 3's fixed deadline, fenced retirement and late-upload discovery. Implementation and database/storage race tests remain pending. Follow-up finding 4's multipart settlement proof remains open; expiry alone grants no quota credit.
 
 ## Lifecycle overview
 
@@ -31,6 +33,7 @@ flowchart TB
         EndUpload(["ABORTED or EXPIRED"])
 
         A -->|Session UPLOADING| B
+        A -. Reservation expires during initialization .-> D
         B -->|All parts transferred| E
         B -. Interrupted .-> C
         C -->|Matching file and active session| B
@@ -73,7 +76,8 @@ flowchart TB
 ## How to read the background processes
 
 - **I** reads status independently while F, G, and H run. Polling does not dispatch jobs, advance workers, or publish content. It stops at `READY` or `FAILED`.
-- **K** selects current initialization attempts from A with expired or released leases, then conditionally claims each before storage inspection. It also scans stale `COMPLETING` sessions from E, reclaims ownership while retaining manifest generations and admission history, and resumes completion or pending repair through the shared reopening gate. Storage races and persistent uncertainty retain reconciliation/operator review.
+- **D** expires INITIALIZING, INITIALIZING_RETRYABLE and UPLOADING reservations at their fixed deadline. It fences current initialization, retains late-upload discovery and uses the existing pending cleanup aggregate before EXPIRED; an active lease never extends the reservation.
+- **K** selects unexpired current initialization reservations from A with expired or released ownership leases, then conditionally claims each before storage inspection. Overdue reservations go to D2. It also scans stale `COMPLETING` sessions from E, reclaims ownership while retaining manifest generations and admission history, and resumes completion or pending repair through the shared reopening gate. Storage races and persistent uncertainty retain reconciliation/operator review.
 - **L** scans expired worker leases from G/H, abandoned output prefixes from H, and typed cleanup work from initialization, cancellation, expiration, and failed originals. It discovers orphaned multipart uploads for abandoned initialization attempts under separate ownership, without resetting a newer session attempt. Worker recovery checks the same attempt limit as workers. L also covers storage lifecycle housekeeping, outbox archiving, and operator-review reporting.
 - **G's lease renewal continues during H.** H is part of the same worker attempt, not a separately claimed job. The trusted worker coordinator owns leases, storage and delivery settlement; isolated media tools receive local files and enforced resource profiles only.
 
@@ -186,12 +190,12 @@ This is the logical persistence contract for A, K1/K2 and initialization cleanup
 
 | Record | Required information and invariant |
 | --- | --- |
-| Parent upload session | Current initialization attempt ID, monotonic initialization version, owner, lease expiry and lifecycle state. The idempotency key and request hash identify one reservation. |
-| Initialization attempt | Immutable attempt ID, parent ID, provider, bucket and attempt-specific object key; canonical UploadId when durably saved; exact late observations; irreversible abandonment marker and unresolved-create/discovery status. Retain history when a retry starts. |
+| Parent upload session | Current initialization attempt ID, monotonic initialization version, owner, lease expiry and lifecycle state; fixed reservation `expires_at` set on first admission. The idempotency key and request hash identify one reservation. |
+| Initialization attempt | Immutable attempt ID, parent ID, provider, bucket and attempt-specific object key; canonical UploadId when durably saved; exact late observations; irreversible abandonment marker, create admission/issuer and SDK-send history, and unresolved-create/discovery status. Retain history when a retry starts. |
 | Historical discovery | Attempt identity, discovery version, owner, expiry, next check and outcome. Its lease is independent of the parent's initialization lease. |
 | Cleanup intent | Operation, exact storage target, historical attempt identity, cleanup version, owner, expiry and retry outcome. Deduplicate exact targets; claiming an intent does not grant authority over the parent. |
 
-An **initialization fence** requires the expected current attempt ID, initialization version, owner, an unexpired lease checked using database time, and parent state `INITIALIZING` or `INITIALIZING_RETRYABLE`. Check these conditions in the same transaction as each initialization state change, identity save, retry marker, lease renewal/release, or promotion to `UPLOADING`. Saving the canonical UploadId and promotion are atomic. A zero-row update is a lost claim, never permission to retry an unguarded update. A terminal transition invalidates further initialization writes.
+An **initialization fence** requires the expected current attempt ID, initialization version, owner, an unexpired lease checked using database time, an unexpired reservation deadline, and parent state `INITIALIZING` or `INITIALIZING_RETRYABLE`. Check these conditions in the same transaction as each initialization state change, identity save, retry marker, lease renewal/release, or promotion to `UPLOADING`. Saving the canonical UploadId and promotion are atomic. A zero-row update is a lost claim, never permission to retry an unguarded update. Entering cancellation/expiration pending or a terminal state invalidates further initialization writes; late history observations remain allowed.
 
 A creator retry atomically checks eligibility, abandons old attempt A, inserts new attempt B with a new key, switches the parent pointer, increments the version and assigns B's lease. New reservations perform the same operation without a prior attempt. K instead claims the expected current attempt by checking eligible state and an expired/released lease, then increments the version and assigns a recovery owner. Retry and recovery claims serialize on the same parent: only the winning transaction owns the resulting version. No database transaction stays open during storage calls.
 
@@ -213,6 +217,57 @@ These are implementation acceptance scenarios, not claims that runtime tests alr
 | K's lease expires while it inspects storage; another owner claims | K cannot promote, mark retryable, release the newer lease or authorize abandonment. Renew conditionally before expiry or stop and reread. |
 | Identity-save acknowledgment is lost, including a still-running save | Resolve the transaction on the primary. A committed current UPLOADING identity is returned; unconfirmed absence never authorizes abort. |
 | A cleanup/discovery job runs while B initializes or uploads | Only A's irreversibly abandoned exact targets and historical records change. Completing cleanup never marks B retryable or clears B's work. |
+
+## Initialization reservation expiry contract
+
+This specifies follow-up finding **3** across A, D2, K1/K2 and L3. It extends the existing expiration path to abandoned initialization reservations, without adding a public status, runtime job or migration. These are proposed persistence requirements; implementation and PostgreSQL/MinIO acceptance tests remain pending.
+
+### Separate the reservation deadline from ownership leases
+
+On the first successful A3 reservation transaction, persist a server-selected absolute `expires_at` using database time, alongside the upload, immutable size plan and quota hold, before any CreateMultipartUpload call. It is the upload reservation's existing application expiry, returned unchanged when the upload becomes usable. The positive finite lifetime must be configured before admission; the numeric value remains deferred. Missing configuration blocks new admission with safe 503 and no upload/storage side effects.
+
+Initialization retries, K recovery, lease renewal, URL renewal, resume and reconciliation never move this deadline or create a fresh quota reservation. An ownership lease answers who may act now; `expires_at` answers whether new initialization/upload work may still be admitted. An active lease does not extend it. The completion reconciliation deadline is separate.
+
+A retry/new initialization claim and every init-fenced save/promotion require database time strictly before `expires_at`. Recheck state, identity and deadline before dispatch; crossing the deadline still cannot cancel a previously admitted or issued storage request. B/C require unexpired UPLOADING before offering resume or admitting new part permissions; permission expiry must be no later than the reservation deadline. Previously issued permissions/requests are not revoked by a database transition. E's initial UPLOADING → COMPLETING claim also requires an unexpired reservation. Once COMPLETING was validly claimed, its existing completion/repair/review protocol owns recovery: D2 never expires COMPLETING, UPLOADED or processing states. If repair reopens an already expired UPLOADING reservation, no new part/completion admission is allowed; D2 can retire it normally.
+
+An expired/pending/terminal reservation replay returns its original IDs and authoritative current unavailable/pending/terminal state. It never starts another attempt or restores UPLOADING. If the deadline has passed before D2 runs, A/K/B/C/E enforce expiry at admission and route the candidate to D2 rather than presenting an active initialization or usable upload. A fresh upload needs a new idempotency key and ordinary draft, qualification and quota checks; outstanding old holds are still counted.
+
+### Retire initialization under a guarded transaction
+
+D2 scans expired INITIALIZING, INITIALIZING_RETRYABLE and UPLOADING sessions. Selection conveys no ownership. In a short parent-first transaction, recheck the selected current attempt identity/version, eligible state and `DB now >= expires_at`. If accounting can change, acquire the platform quota lock first. Recheck time at the guarded mutation using current database time, not a worker clock or a timestamp cached before waiting for locks. Do not require the old initialization lease to expire: the reservation deadline authorizes retirement, independently of its owner.
+
+Atomically enter EXPIRE_PENDING, set `cleanup_pending=true`, advance/invalidate initialization ownership and close new initialization/part admission. For an initialization parent, irreversibly abandon its current attempt and retain all older history, unresolved create/issuer outcomes and discovery schedules. Persist deduplicated ABORT_MULTIPART intents for every known eligible exact UploadId and schedule discovery for attempts whose possible targets remain unresolved. An attempt without a known UploadId needs discovery, not an invented abort target. Do not abort solely by key or discard attempts with empty listings. For an UPLOADING parent, preserve its canonical exact identity and create the existing abort intent; historical discovery remains required. Repeated expiration is idempotent and cannot change a previously accepted cancellation target.
+
+Serialize creator retries, K recovery, identity saves, initial completion claims and expiry on the parent. A changed selected attempt/version requires a fresh reread/reselection, not retirement of an unchecked successor. If retry B wins before the deadline it inherits the same deadline; D2 may retire B after rechecking B itself. If expiration wins, all old init writes fail, even when their old leases were active. Late callbacks append exact observations to history only and durably feed discovery/cleanup without reopening the parent. They cannot publish success, restore associations or authorize an abort without confirmed abandonment and the normal cleanup fence.
+
+Unknown expiration commits require serialized primary resolution before destructive work or reporting expiration. Confirmed rollback permits a newly guarded retry; a newer state is honored; unresolved outcomes preserve storage and return current pending/unavailable state. Cleanup requires a confirmed exact intent and its independent lease. No database transaction spans a storage operation.
+
+### Finish cleanup and release capacity from evidence
+
+Known IDs use D3/L3; no-ID attempts use L3's independently leased historical discovery, including after expiry and alongside older abandoned attempts. L3 also revisits EXPIRE_PENDING sessions with no due intent. Discovery remains scheduled while any earlier admitted sender/create might still produce an UploadId, even after timeouts, apparent process loss or an empty listing. Closure needs conclusive evidence that senders can no longer dispatch and issued operations are settled, or a verified provider guarantee that supplies that proof. A lease timeout or a configured lifecycle rule alone supplies neither.
+
+Only the existing full session cleanup aggregate permits EXPIRE_PENDING → EXPIRED and clearing `cleanup_pending`: all required intents finished, discovery conclusively settled and no unresolved operation able to introduce another target. Uncertainty can keep the session pending indefinitely, with bounded work/backoff and operator visibility. Expiration prevents continued initialization admission; it does not promise that uncertain storage or quota is immediately reclaimable. Preserve late-observation identity/history through cleanup; any unexpected late target records new cleanup/review work without reopening initialization or silently deleting evidence.
+
+Quota release follows the [quota contract](a-initialize-upload.md#platform-quota-contract), independently of the public state. Proven unallocated future output allowance may be released after future processing is fenced closed and no attempt owns it. The original hold remains until all potential creates/writes are closed and exact targets are conclusively absent or never written. An empty listing, expiry timestamp, terminal state or finished abort alone grants no credit. Follow-up finding 4's MinIO-specific in-flight part settlement proof remains open; retain affected holds and L3 quota reconciliation. Do not detach/delete the draft, remove retained media or restore a prior PRIMARY as an expiry side effect.
+
+### Required initialization-expiry scenarios
+
+These are future database/storage integration and race tests, not documentation-check results.
+
+| Scenario | Required outcome |
+| --- | --- |
+| Creator disappears in INITIALIZING or repeated INITIALIZING_RETRYABLE | The fixed deadline eventually makes D2 eligible without another client request; confirmed expiry retires admission and schedules all required cleanup/discovery. |
+| Lease renewals/retries continue or a lease remains active past the deadline | The original deadline is unchanged; new init writes/claims fail and D2 can invalidate the current owner. |
+| K repeatedly sees absent/unknown storage, or its inspection crosses the deadline | Before expiry, normal fenced recovery; after expiry, no promotion/retry marker and D2 handles retirement. No absence is invented. |
+| Retry B or an identity save wins between D2 selection and claim | Old selection cannot retire unchecked B; reread/reselect its current identity/version and unchanged deadline. |
+| Expiry wins against retry, save, or initial completion | Losing transaction creates no new attempt, usable session or completion generation; late UploadIds go to history/cleanup only. |
+| Create sender pauses before dispatch or MinIO returns an UploadId after expiry | Preserve unresolved history/discovery; clean exact late targets under confirmed abandonment without reopening the parent or premature quota credit. |
+| No UploadId is known, or a final discovery pass settles without finding any | Persist no fictional abort; independent discovery and the pending-session pass still run. Finalize only after issuer/operation closure and the aggregate proof. |
+| Expiry transaction rolls back, response is lost or another scheduler retries | No cleanup on an unconfirmed commit; primary resolution and guarded deduplication produce one accepted transition/work set. |
+| Previously issued part URLs/writes survive expiry | New URLs are denied; keep required storage/ledger holds until the operation-specific settlement proof exists. |
+| COMPLETING was validly claimed before expiry; or repair later reopens UPLOADING | Completion retains its own recovery/review protocol. Reopened expired UPLOADING cannot admit new writes/completion and becomes a D2 candidate. |
+| Matching idempotency key is replayed after expiry or the draft was deleted | Return the original current outcome, never extend/revive/recharge that reservation, recreate a draft or restore an association. |
+| Cleanup/discovery is unresolved, repeated or eventually conclusively settled | Keep EXPIRE_PENDING while uncertain; final aggregate transitions once to EXPIRED. Release only independently proven ledger entries once. |
 
 ## Session cleanup completion contract
 
@@ -605,8 +660,8 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 These are separate from the eight original findings documented above. Selecting MinIO does not resolve them or establish MinIO-specific behavior:
 
 1. **[P1] Enforced part byte limits — control specified; MinIO qualification pending:** the [shared contract](b-upload-parts.md#enforced-part-size-contract) defines exact full/final sizes and fail-closed admission/URL issuance. It remains open until real MinIO/SDK qualification proves the selected enforcement mechanism; no version or unverified header mechanism is selected here.
-2. **[P2] Atomic platform quota — atomic quota contract specified; implementation and database acceptance tests pending:** the [shared contract](a-initialize-upload.md#platform-quota-contract) defines quota-first S+O reservation, idempotent accounting transfers, deferred processing and proof-based release across original/generated/retained data. Numeric limits and runtime tests remain pending; findings 3–4's missing expiry/settlement proof never grants quota credit.
-3. **[P2] Initialization expiry:** define fenced expiry/abandonment for initialization states while retaining late UploadId discovery. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid).
+2. **[P2] Atomic platform quota — atomic quota contract specified; implementation and database acceptance tests pending:** the [shared contract](a-initialize-upload.md#platform-quota-contract) defines quota-first S+O reservation, idempotent accounting transfers, deferred processing and proof-based release across original/generated/retained data. Numeric limits and runtime tests remain pending; initialization expiry and missing multipart-settlement proof never grant quota credit.
+3. **[P2] Initialization expiry — contract specified; implementation and database/storage race tests pending:** the [shared expiry contract](#initialization-reservation-expiry-contract) defines a fixed reservation deadline, fenced EXPIRE_PENDING retirement of initialization states, retained late UploadId discovery and proof-based cleanup/quota release. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid). Finding 4's settlement proof remains open.
 4. **[P2] Multipart abort settlement:** define and verify MinIO-specific completion proof for in-flight part uploads; retain cleanup reconciliation while uncertain. See [D3](d-cancel-or-expire.md#d3-abort-and-verify-the-multipart-upload). AWS abort semantics motivate the review but do not establish the selected MinIO release's guarantees.
 
 ## Review concerns and resolutions

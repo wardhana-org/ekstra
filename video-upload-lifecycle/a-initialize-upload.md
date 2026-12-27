@@ -6,7 +6,7 @@
 
 **Goal:** Establish the draft and its required PRIMARY association, reserve one application upload, then create its exact S3 multipart upload. For a new compose operation A0 establishes/reuses the draft; follow A1 → A2 → A3 → A4; A5 handles an uncertain database save. Matching initialization retries skip A0 and enter A1 with the original upload request, including after draft deletion. This is proposed behavior, not an implemented endpoint.
 
-All initialization writes use the [initialization fence](README.md#initialization-ownership-and-history): current attempt ID, version, owner, database-time unexpired lease, and eligible parent state. A rejected or uncertain write requires a primary reread; it cannot authorize storage mutation or a success response.
+All initialization writes use the [initialization fence](README.md#initialization-ownership-and-history): current attempt ID, version, owner, database-time unexpired lease and reservation deadline, and eligible parent state. A rejected or uncertain write requires a primary reread; it cannot authorize storage mutation or a success response. The [expiry contract](README.md#initialization-reservation-expiry-contract) owns the fixed deadline and D2 retirement path.
 
 ## A0. Create or reuse a video draft
 
@@ -48,20 +48,21 @@ flowchart TD
     Hash["Hash file inputs, contentId and original expectedContentVersion"] --> Reserve["Begin guarded reservation transaction<br/>Load by platform and upload idempotency key; compare request hash"]
     Reserve --> State{"Reservation result?"}
     State -->|Same key, different request| Conflict["Close transaction; return 409"]
-    State -->|Existing usable or completed session| Existing["Close transaction; return original IDs and current upload state<br/>No reattachment or repeated content-version increment"]
-    State -->|Active initialization lease| Pending["Close transaction; return 202 initialization pending"]
-    State -->|New reservation| Draft["Require qualified MinIO and configured original/output budgets<br/>Lock platform quota before content; recheck idempotency, platform, permission, VIDEO/DRAFT and version<br/>Reserve S plus bounded O; keep transaction open for atomic reservation in A3"]
+    State -->|Existing unexpired usable or completed session| Existing["Close transaction; return original IDs and current upload state<br/>No reattachment or repeated content-version increment"]
+    State -->|Expired or already pending/terminal reservation| Expired["Close transaction; return original IDs/current unavailable or accepted outcome<br/>No new attempt; due eligible sessions go to D2"]
+    State -->|Unexpired reservation with active initialization lease| Pending["Close transaction; return 202 initialization pending"]
+    State -->|New reservation| Draft["Require qualified MinIO, configured finite lifetime and original/output budgets<br/>Lock platform quota before content; recheck idempotency, platform, permission, VIDEO/DRAFT and version<br/>Reserve S plus bounded O; keep transaction open for atomic reservation in A3"]
     Draft -->|Checks pass| Claim["Continue to A3 with reserved IDs<br/>No storage call yet"]
     Draft -->|Rejected| Reject["Rollback; 401/403, 404, 409 or quota 413/422<br/>No new media/upload/association or storage operation"]
     Draft -->|Qualification/accounting unavailable or unknown| Disabled["503 upload temporarily unavailable<br/>No new charge/media/upload/PRIMARY or storage initialization; preserve existing state"]
-    State -->|Eligible initialization retry of existing reservation| Qualified{"Current exact-size configuration qualified and original quota hold valid?"}
+    State -->|Eligible initialization retry of existing reservation| Qualified{"Reservation unexpired, exact-size configuration qualified and original quota hold valid?"}
     Qualified -->|No or unknown| Disabled
     Qualified -->|Yes| Retry["Retain original media/upload, immutable size plan and historical content identity<br/>Continue A3 under init fence; do not change associations"]
 ```
 
 The key identifies the reservation; the request hash includes `contentId` and the original `expectedContentVersion` to detect conflicting reuse. Reauthorize platform access on replay, then resolve the existing reservation before testing a new attachment precondition. A matching replay cannot restore an old PRIMARY after replacement/removal or draft deletion. Its recorded resulting content version is historical; reload the draft before a new edit. Existing reservations are not charged quota again on replay.
 
-An initialization retry keeps the application media/upload and idempotency key but creates a new initialization attempt ID and object key. It never reattaches media, increments content version or requires the old draft/version to remain editable. Reserved uploads can continue after detachment/deletion under existing platform permissions and upload fences. An expired lease permits a guarded claim; merely observing expiry does not grant ownership.
+An initialization retry keeps the application media/upload and idempotency key but creates a new initialization attempt ID and object key. It never reattaches media, increments content version or requires the old draft/version to remain editable. Reserved uploads can continue after detachment/deletion under existing platform permissions, upload fences and the original fixed deadline. An expired ownership lease permits a guarded claim only while the reservation is unexpired; merely observing lease expiry does not grant ownership. An expired reservation goes to D2 and cannot be revived with its old idempotency key.
 
 The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) owns immutable S/P and exact part lengths. The [platform quota contract](#platform-quota-contract) below owns shared capacity: a new reservation atomically holds S plus bounded output budget O before any storage call. Resolve/recheck idempotency under the quota lock so matching retries never reserve twice. Validate a supported positive/overflow-safe plan and configured budget before reservation; qualification/accounting uncertainty returns safe 503 with no new upload side effects. A0's existing draft is preserved. Read-only matching replays can still return original IDs/current state without issuing new permissions.
 
@@ -69,10 +70,12 @@ The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract)
 
 ```mermaid
 flowchart TD
-    Attempt["Generate unique attempt ID and private object key"] --> Save["New reservation: commit quota ledger/counters for S+O with immutable S/P, media/upload and required PRIMARY<br/>Replace prior PRIMARY and increment content version once<br/>New/retry: abandon prior init attempt if present; insert/switch attempt<br/>Increment init version, assign owner/lease and commit"]
+    Attempt["Generate unique attempt ID and private object key"] --> Save["New reservation: commit fixed DB-time expires_at, quota ledger/counters for S+O, immutable S/P, media/upload and required PRIMARY<br/>Replace prior PRIMARY and increment content version once<br/>New/retry: check deadline; abandon prior init attempt if present; insert/switch attempt<br/>Increment init version, assign owner/lease and commit without extending expires_at"]
     Save --> Confirm{"Claim commit confirmed?"}
     Confirm -->|No or unknown| Reread["Reread primary; no storage without confirmed ownership<br/>Return pending if ownership cannot be established"]
-    Confirm -->|Yes| Qualified{"Current exact-size configuration still qualified?"}
+    Confirm -->|Yes| Eligible{"Current ownership/state/deadline confirmed?"}
+    Eligible -->|No or unknown| Stop["Reread primary; no initialization dispatch<br/>Overdue eligible reservation goes to D2; return current state"]
+    Eligible -->|Yes| Qualified{"Current exact-size configuration still qualified?"}
     Qualified -->|No or unknown| Disabled["503; preserve committed reservation under existing fences<br/>Issue no MinIO initialization call"]
     Qualified -->|Yes| Create["MinIO CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
     Create --> Result{"Storage result?"}
@@ -83,6 +86,8 @@ flowchart TD
 
 Object key: `originals/{platformId}/{mediaId}/{initializationAttemptId}/source`. A new reservation commits the quota ledger/counters, content/media/upload/PRIMARY creation and content-version advancement atomically; any rejected check, role/uniqueness failure or transaction rollback restores the prior quota and draft. Initialization retries reuse existing holds and change only upload/attempt state. No transaction spans storage. Return the confirmed media/upload identities and the reservation's resulting content version; matching retries do not advertise that historical version as the editor's current one.
 
+Persist the absolute reservation `expires_at` in that first transaction before storage, using a configured finite lifetime and database time. Missing lifetime configuration fails new admission safely with 503. Keep it unchanged on retry/recovery and return the same expiry in A4/A5; never compute a fresh deadline when MinIO finally responds. Retain create admission/issuer and SDK-send history for every possible dispatch/retry so expiry discovery can establish closure; ambiguity remains unresolved. If the deadline elapses before dispatch/save, stop new initialization and let D2 retire the reservation. Previously admitted/issued calls remain possible and their late exact identities must be preserved even after the initialization fence fails.
+
 Once reservation commits, a storage initialization failure leaves the same media attached with its recoverable/failed outcome; it does not restore the previous PRIMARY or roll back an unrelated later content edit. The old media remains private platform inventory. Abandonment is irreversible; old attempt A can never become current again after retry B starts. If a failure-state update loses its fence, reread instead of changing or reporting B's outcome.
 
 ## A4. Save the exact storage identity
@@ -92,7 +97,7 @@ flowchart TD
     Save["Atomically save exact attempt and S3 UploadId<br/>Promote parent to UPLOADING under initialization fence"] --> Result{"Database result?"}
     Result -->|Commit confirmed| Ready["Return upload/media IDs, reservation content version, part size and expiry<br/>Continue to B; reload current draft before another edit"]
     Result -->|Fence rejected| History["Preserve exact late UploadId in attempt history<br/>Never promote or reset parent"]
-    History --> Pending["Only durable abandonment permits an exact cleanup intent<br/>Never abort an attempt controlled by another owner<br/>Return 202; reconcile uncertain saves"]
+    History --> Pending["Only durable abandonment permits an exact cleanup intent<br/>Never abort an attempt controlled by another owner<br/>Reread and return current pending/unavailable state; no revival"]
     Result -->|Absent or ambiguous response| Recover["Continue to A5"]
 ```
 
@@ -103,8 +108,8 @@ Saving a late observation is not permission to change the current session. Obser
 ```mermaid
 flowchart TD
     Read["Serialize primary reread of parent and attempt<br/>Resolve prior save transaction before considering abandonment"] --> Result{"Confirmed state?"}
-    Result -->|Exact UploadId saved for current UPLOADING attempt| Ready["Return original upload/media IDs and reservation content version<br/>Return usable session, part size and expiry; never reattach"]
-    Result -->|Obsolete attempt or another active owner| History["Preserve exact observation in history<br/>Cleanup only after confirmed abandonment<br/>No parent overwrite or active-attempt abort; return 202"]
+    Result -->|Exact UploadId saved for current unexpired UPLOADING attempt| Ready["Return original upload/media IDs and reservation content version<br/>Return usable session, part size and unchanged expiry; never reattach"]
+    Result -->|Obsolete, overdue, pending/terminal or another active owner| History["Preserve exact observation in history<br/>Cleanup only after confirmed abandonment<br/>No parent overwrite or active-attempt abort; return current state, route due eligible session to D2"]
     Result -->|UploadId absent and init fence valid| Intent["Atomically abandon attempt, set parent retryable<br/>and persist deduplicated exact ABORT_MULTIPART intent"]
     Intent --> Confirm{"Abandonment and intent commit confirmed?"}
     Confirm -->|No or unknown| Preserve["Preserve storage; reread; return 202 pending"]
@@ -121,7 +126,7 @@ Scheduled recovery of the current attempt is in [K1 and K2](k-upload-reconciliat
 
 ## Platform quota contract
 
-This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Finding 1 still requires MinIO qualification; initialization expiry and multipart-abort settlement remain findings 3–4.
+This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Finding 1 still requires MinIO qualification; finding 3 now has an [expiry contract](README.md#initialization-reservation-expiry-contract), and finding 4's multipart-abort settlement proof remains open.
 
 ### Count stored payloads and persistent reservations
 
@@ -163,7 +168,7 @@ Use quota-first, fenced, idempotent ledger transitions alongside confirmed clean
 
 Unallocated future allowance may be released only after a fenced end to future processing and proof that no attempt owns it. Used targets and assigned writer holds need their operation-specific absence/settlement evidence. Partial release is allowed only for independently proven entries; unresolved entries retain their full necessary holds. READY, FAILED, ABORTED, EXPIRED, a finished cleanup intent or an empty inventory is not sufficient by itself.
 
-Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Multipart settlement is still follow-up finding 4: until that proof is specified/qualified, do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. Finding 3's missing initialization expiry path is unchanged; pending reservations remain charged rather than silently expiring their quota.
+Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Multipart settlement is still follow-up finding 4: until that proof is specified/qualified, do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. D2's initialization expiry retires admission and schedules discovery/cleanup; it never silently expires quota. Pending or terminal reservations retain every necessary unresolved hold under the release rules above.
 
 L3's existing scheduled work also rechecks pending ledger-release candidates independently of unfinished intents or pending session states, so a late proof can release a hold after the parent becomes terminal. Bound work/backoff, preserve necessary history and report prolonged holds. This is reconciliation within existing scheduled work, not another service. Record Q/U/R, quota denials, outstanding-hold age, deferred jobs, drift and unresolved deltas through existing diagnostics/operator review. PostgreSQL/MinIO observations remain outside long-held transactions; apply only confirmed evidence under the final guards.
 

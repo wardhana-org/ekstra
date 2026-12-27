@@ -2,7 +2,7 @@
 
 [Index](README.md) · Pending cleanup: [L3](l-processing-recovery-and-cleanup.md#l3-retry-pending-storage-cleanup)
 
-**Trigger:** Creator cancellation or scheduled expiration. D1 and D2 are independent paths; both use D3 after claiming the session.
+**Trigger:** Creator cancellation or scheduled expiration. D1 and D2 are independent paths. Confirmed exact abort targets use D3; unresolved initialization targets use L3 discovery instead.
 
 Both paths use the [session cleanup completion contract](README.md#session-cleanup-completion-contract). Finishing the current multipart abort finishes one exact intent. The session stays pending until all of its required cleanup and historical discovery are conclusively complete.
 
@@ -21,13 +21,23 @@ flowchart TD
 
 ## D2. Claim scheduled expiration
 
+Follow the [initialization reservation expiry contract](README.md#initialization-reservation-expiry-contract). The fixed `expires_at` is persisted at first admission, independently of ownership leases; retry and recovery never extend it. A deadline can retire initialization even while its lease is active.
+
 ```mermaid
 flowchart TD
-    Find["Find expired UPLOADING sessions"] --> Candidate["For each candidate, attempt guarded<br/>transition to EXPIRE_PENDING<br/>Set cleanup_pending = true and persist exact ABORT_MULTIPART intent atomically"]
-    Candidate --> Result{"Transition result?"}
-    Result -->|Accepted| Abort["Continue to D3<br/>Terminal target is EXPIRED"]
-    Result -->|State changed concurrently| Skip["Skip candidate"]
+    Find["Find INITIALIZING, INITIALIZING_RETRYABLE or UPLOADING<br/>with DB now at or after fixed expires_at"] --> Candidate["Recheck expected current attempt/version, eligible state and deadline under parent lock<br/>Quota first if accounting may change; no storage inside transaction"]
+    Candidate --> Retire["Atomically enter EXPIRE_PENDING; set cleanup_pending=true; invalidate init ownership<br/>For initialization: abandon current attempt and retain all history/unresolved creates<br/>Persist exact known-ID abort intents and unresolved-attempt discovery work"]
+    Retire --> Result{"Transition result?"}
+    Result -->|Confirmed| Targets{"Known eligible exact UploadIds?"}
+    Targets -->|Yes| Abort["L3 claims each confirmed exact intent and runs D3<br/>Terminal target is EXPIRED"]
+    Targets -->|No| Discovery["No fictional abort target; L3 discovers late IDs<br/>Recheck session aggregate even when no intent is due"]
+    Result -->|State or attempt changed| Skip["Reread/reselect; honor accepted pending/terminal target<br/>Never retire an unchecked successor"]
+    Result -->|Commit unknown| Resolve["Resolve serialized primary state before cleanup<br/>No speculative expiration or storage mutation"]
 ```
+
+Selection is not a claim. Creator retries, K recovery, identity saves and initial completion serialize with expiry. Before the fixed deadline, their normal guards may win; after it, no new initialization/promotion or UPLOADING completion claim is eligible. A retry that wins first retains the same deadline and must be reselected under its own identity/version. D2 excludes COMPLETING, UPLOADED, processing and terminal states; an accepted CANCEL_PENDING target is never changed. The completion/repair protocol remains separate.
+
+Late initializer results append exact IDs to history and durably feed cleanup/discovery without promoting or resetting EXPIRE_PENDING. Retain unresolved senders/creates even if no UploadId is known. Empty listings and elapsed leases do not prove closure. Quota holds remain unless independently proven releasable; deadline expiry itself is not a release. Missing proof retains EXPIRE_PENDING with bounded L3 retries and operator visibility.
 
 ## D3. Abort and verify the multipart upload
 
@@ -58,4 +68,4 @@ L3 rechecks pending sessions after intent or discovery progress, including sessi
 
 Apply the [platform quota contract](a-initialize-upload.md#platform-quota-contract) when considering release: acquire quota before parent/cleanup/ledger locks, then check the immutable target, expected ledger/proof revisions and current cleanup fence. A failed/cancelled upload retains the original charge and any output allowance that remains consumable or uncertain. Proven never-allocated future allowance can be released only after its admission is fenced closed; assigned writer holds need their own settlement evidence. No storage call or drain runs inside the accounting transaction.
 
-Quota credit is separate from the session result. ABORTED/EXPIRED, an absent UploadId or a completed intent alone does not settle in-flight part writes. Follow-up finding 4 remains open; until its MinIO-specific proof is established, retain the corresponding hold and L3 quota reconciliation even if the session has become terminal. Missing initialization expiry remains finding 3; this update does not silently expire its reservations or change cancellation/expiration eligibility.
+Quota credit is separate from the session result. ABORTED/EXPIRED, an absent UploadId or a completed intent alone does not settle in-flight part writes. Follow-up finding 4 remains open; until its MinIO-specific proof is established, retain the corresponding hold and L3 quota reconciliation even if the session has become terminal. D2 now includes initialization expiry at the specification level; its database/storage race tests remain required before implementation acceptance.

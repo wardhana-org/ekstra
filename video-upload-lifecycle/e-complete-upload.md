@@ -8,10 +8,10 @@
 
 ```mermaid
 flowchart TD
-    Request["Authenticate and authorize creator<br/>Validate submitted manifest syntax"] --> Claim["Claim using DB time; bind submitted manifest/hash only to a new generation<br/>On reclaim retain generation, manifest, admission and repair state<br/>Advance owner version; record owner, expiry and reconciliation deadline"]
+    Request["Authenticate and authorize creator<br/>Validate submitted manifest syntax"] --> Claim["New claim requires UPLOADING and DB now before fixed reservation expires_at<br/>Bind submitted manifest/hash only to a new generation<br/>On COMPLETING reclaim retain generation, manifest, admission and repair state<br/>Advance owner version; record owner, lease expiry and reconciliation deadline"]
     Claim --> Result{"Claim result?"}
     Result -->|Already uploaded or processing| Existing["Return existing media ID and status"]
-    Result -->|Aborted, expired or failed| Reject["Cannot complete"]
+    Result -->|Overdue UPLOADING or cancellation/expiration pending, aborted, expired or failed| Reject["Cannot start completion; due eligible sessions go to D2"]
     Result -->|Conflicting active manifest| Conflict["409 completion manifest conflict"]
     Result -->|Another active owner| Pending["202 completion pending"]
     Result -->|Review flag or deadline reached| Review["Keep COMPLETING and flag operator review<br/>Stop automatic completion calls; preserve objects<br/>Return 202"]
@@ -21,6 +21,8 @@ flowchart TD
 The immutable manifest generation contains ordered part numbers, ETags, checksums, admitted size/metadata and exact provider/bucket/key/S3 UploadId. Retain the reservation's server-owned S/P plan; expected total/part sizes cannot be enlarged by a client manifest or repair generation. Reclamation advances the ownership/fencing version only; it cannot replace that manifest or reopen closed call admission. Different submitted manifests remain 409 conflicts while COMPLETING. The same submitted manifest does not bypass pending repair. A replacement binds only to the next generation after the E3/K3 reopening gate commits UPLOADING.
 
 Required state writes check current owner/version/generation, an unexpired database-time lease and eligible state. Preserve call history across every owner/version and generation for the exact multipart upload. Missing history or an unknown claim commit requires authoritative resolution; it is not evidence that no completion could have been sent.
+
+The [reservation expiry contract](README.md#initialization-reservation-expiry-contract) gates the initial UPLOADING → COMPLETING transition under the same parent lock as D2. D2 never retires an already valid COMPLETING session; its separate completion deadline/review policy governs recovery. Reopening UPLOADING for repair does not extend `expires_at`; if already overdue, B/C/new completion admission remains closed and D2 can expire it. Existing call/issuer-settlement proof remains mandatory before reopening.
 
 ## E2. Check for an already completed object
 
