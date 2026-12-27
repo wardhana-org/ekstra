@@ -43,6 +43,11 @@ or payments. The [password-help page](../../frontend/app/forgot-password/page.ts
 also explicitly says password reset is unavailable. Expand coverage when a real
 coding task needs it; do not create empty feature shelves.
 
+The [video implementation roadmap](video-pipeline-roadmap.md) records planned
+build order, milestone checks and progress. It is planning documentation outside
+the live object/process card shelves; the lifecycle remains the behavioral
+specification. Add source-backed cards as implementation becomes available.
+
 External incoming references: owner reported **none known** on 2026-12-15.
 This is owner knowledge, not proof that outside consumers do not exist. Recheck
 before renaming public APIs or moving files. No application files were moved.

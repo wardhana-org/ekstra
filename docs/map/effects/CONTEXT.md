@@ -15,7 +15,8 @@
 | Public/private visibility or public profile access | [Visibility](../processes/change-platform-visibility.md), [creator platform](../objects/creator-platform.md) |
 | API URL/prefix, forwarding, timeouts or caching | [Backend connection](../objects/backend-connection.md), then the affected process |
 | Browser request protection or JSON media type | [Backend connection](../objects/backend-connection.md), [authentication](../objects/authentication.md), then the affected mutation |
-| Video upload, publishing, memberships or payments | [Implementation boundaries](../CONTEXT.md), then the existing proposed design it links |
+| Video upload or publishing | [Implementation boundaries](../CONTEXT.md), then the [video roadmap](../video-pipeline-roadmap.md) and its relevant lifecycle contracts |
+| Memberships or payments | [Implementation boundaries](../CONTEXT.md), then the existing proposed design it links |
 
 ## Process
 
