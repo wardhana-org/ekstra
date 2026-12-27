@@ -20,3 +20,24 @@ export function compactControls(edges, candidates) {
   }
   return { edges: result, removed };
 }
+
+// Alternative request exits with identical context, body and dotted continuation
+// may share one visual response. Never merge an exit with local executable work.
+export function shareTerminalResponses(edges, candidates) {
+  const seen = new Map();
+  const aliases = new Map();
+  for (const { id, key } of candidates) {
+    const outgoing = edges.filter(edge => edge.from === id);
+    if (outgoing.some(edge => !edge.dotted)) continue;
+    const continuation = outgoing.map(({ to, label, dotted }) =>
+      JSON.stringify({ to, label, dotted })).sort();
+    const signature = JSON.stringify([key, continuation]);
+    if (seen.has(signature)) aliases.set(id, seen.get(signature));
+    else seen.set(signature, id);
+  }
+  return {
+    edges: edges.filter(edge => !aliases.has(edge.from)).map(edge =>
+      ({ ...edge, to: aliases.get(edge.to) ?? edge.to })),
+    aliases,
+  };
+}

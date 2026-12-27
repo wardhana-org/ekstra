@@ -89,7 +89,7 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 | --- | --- |
 | A | [Create/reuse draft, then initialize upload: A0–A5](a-initialize-upload.md) |
 | B | [Request URLs and upload parts: B1–B2](b-upload-parts.md) |
-| C | [Resume an interrupted upload: C1–C3](c-resume-upload.md) |
+| C | [Resume an interrupted upload: C1–C4](c-resume-upload.md) |
 | D | [Cancel or expire: D1–D3](d-cancel-or-expire.md) |
 | E | [Complete and verify: E1–E5](e-complete-upload.md) |
 | F | [Dispatch through the outbox: F1–F2](f-dispatch-job.md) |
@@ -753,7 +753,7 @@ The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1
 | Finding | Status |
 | --- | --- |
 | R1: cancellation during initialization | Contract specified in D1 and the shared cancellation claim; database/storage race tests remain implementation acceptance requirements. |
-| R2: bounded resume error handling | Open. |
+| R2: bounded resume error handling | C3/C4 specify bounded complete listing, authoritative-state rereads and safe 409/503 outcomes without replacement identities or lifecycle/quota mutations; runtime acceptance tests remain pending. |
 | R3: canonical inspection prerequisite guards | Open diagram-consistency issue; G3/shared safety requirements are already present. |
 | R4: original sequence text-size validation | Open; the master-size guard does not yet cover the original sequence. |
 

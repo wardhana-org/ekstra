@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { compactControls } from './compact-controls.mjs';
+import { compactControls, shareTerminalResponses } from './compact-controls.mjs';
 
 // Parse the original control structure rather than reconstructing it from summaries.
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -294,6 +294,24 @@ for (const id of compacted.removed) {
   metadata.delete(id);
 }
 
+const responseCandidates = records.filter(record => record.type === 'message' &&
+  record.from === 'A' && record.to === 'C').flatMap(record => {
+  const id = sourceNodes.get(record.line);
+  // Attached notes and ordered actions are context-specific and cannot be shared.
+  return inlineNotes.has(id) || groupedSteps.has(id) ? [] :
+    [{ id, key: JSON.stringify([record.section, record.from, record.to, record.text]) }];
+});
+const responses = shareTerminalResponses(edgeTargets, responseCandidates);
+edgeTargets.splice(0, edgeTargets.length, ...responses.edges);
+edges.splice(0, edges.length, ...responses.edges.map(renderEdge));
+for (const [id, canonical] of responses.aliases) {
+  const { group } = metadata.get(id);
+  groups.set(group, groups.get(group).filter(definition =>
+    definition.match(/^(\w+)[\[{(]/)?.[1] !== id));
+  for (const [line, target] of sourceNodes) if (target === id) sourceNodes.set(line, canonical);
+  metadata.delete(id);
+}
+
 const missing = records.filter(record => !covered.has(record.line));
 if (missing.length) throw new Error(`Unrepresented source lines: ${missing.map(record => record.line).join(', ')}`);
 const blocks = [];
@@ -331,7 +349,7 @@ Solid arrows follow the original local control flow. Dotted arrows identify inde
 
 The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract), and finding 8's [draft/media association contract](README.md#draft-and-media-association-contract). All eight original findings are addressed at the specification level; implementation and runtime validation remain. The upload pipeline is not implemented yet.
 
-This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries and request exits remain separate. Source-free Skip/Done nodes may be collapsed into their successors; the resulting edges preserve ordered conditions and dotted handoffs. Source nodes and parallel joins are never collapsed. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
+This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops and parallel joins remain explicit. Source-free Skip/Done nodes may be collapsed into successors while preserving conditions and dotted handoffs. Alternative terminal API responses with identical actor/text/context and continuation may share a node; each source occurrence and incoming branch remains mapped. Context-specific notes and local executable steps are never shared as response exits. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
 \`\`\`mermaid
 ---

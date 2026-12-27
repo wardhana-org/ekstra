@@ -37,16 +37,50 @@ The fingerprint uses size, `lastModified`, and sampled SHA-256 from the beginnin
 
 ```mermaid
 flowchart TD
-    List["ListParts with continuation marker"] --> More{"More pages?"}
-    More -->|Yes| List
-    More -->|No| Build["Match observed part numbers/sizes to immutable S/P<br/>Build verified completed and missing/invalid part lists"]
+    List["ListParts for captured exact provider/bucket/key/UploadId<br/>Bound retries and all pages by the total request/operation budget"] --> Lookup{"Storage outcome?"}
+    Lookup -->|Valid page with more parts| List
+    Lookup -->|All pages conclusively read| Check["Reauthorize and reread current session/target using DB time<br/>No DB transaction spans listing"]
+    Lookup -->|Missing, unknown, inconsistent pages or budget exhausted| Recover["Discard incomplete resume plan<br/>Reread authoritative state on primary; continue C4"]
+    Check --> Eligible{"Same target, unexpired UPLOADING and still authorized?"}
+    Eligible -->|No or unknown| Recover
+    Eligible -->|Yes| Build["Match observed part numbers/sizes to immutable S/P<br/>Build verified completed and missing/invalid part lists"]
     Build --> Return["Return part size and lists to browser<br/>Skip completed parts"]
     Return --> URLs["Request missing/replacement permissions through B1<br/>Recheck state, qualification and original exact byte allowances"]
     URLs --> Put["Send exact-sized Blobs with qualified constraints/checksums<br/>Retain returned ETags and checksum results"]
     Put --> B["Continue B, then complete through E"]
 ```
 
-URL authorization and transfer retries are detailed in [B](b-upload-parts.md). The source diagram does not specify additional resume-error branches for inconclusive or missing `ListParts` results.
+URL authorization and transfer retries are detailed in [B](b-upload-parts.md). C3/C4 define the same bounded listing and state-resolution paths in the canonical sequence. A partial listing is never a complete resume plan, and missing storage alone never authorizes a lifecycle or quota mutation.
+
+## C4. Resolve an unavailable resume
+
+Capture exact storage/attempt identity, size plan and expiry when admitting the authorized resume request. Apply capped retries/backoff within one configured total request/operation budget, not a fresh budget for each page or retry. Reserve time for authoritative rereads; if no budget remains for them, return 503 directly. Invalid/repeated pagination markers, inconsistent results and exhausted budgets are inconclusive. Do not return a partial plan or issue permissions through an error path.
+
+After missing/inconclusive storage or a changed successful-listing guard, reread the authoritative session and exact identity on the primary. Reauthorize before returning any result. The bounded reread cannot revive an expired lease or extend the reservation. Use the existing response shapes:
+
+| Authoritative result | Resume response and action |
+| --- | --- |
+| Unauthorized or missing application session | Existing 401/403 or 404; no part data or permissions. |
+| COMPLETING | Existing 202 completion-pending result; E/K retain completion recovery, with no repair plan or new URL. |
+| Already UPLOADED | Existing media ID/current processing result; no resume plan or new URL. |
+| Cancellation/expiration pending, terminal upload or reservation overdue | Existing current/unavailable result, using 409 when resume is unavailable; due eligible sessions remain D2's responsibility. |
+| Same unexpired UPLOADING target, but its multipart upload conclusively missing | Safe 409 resume-unavailable result; preserve identity, state, history and quota. Creator may explicitly cancel/start a new admitted reservation; do not create a replacement UploadId. |
+| Same eligible target but storage remains inconclusive, or primary resolution/budget is unavailable | Safe 503; preserve state and return no partial plan/permissions. |
+| Different current target while the reservation is otherwise eligible | Discard observations and restart from a fresh snapshot only within the remaining original budget; otherwise 503. Never apply old-target parts to the new target. |
+
+C4 makes no upload/media transition, processing job, cleanup intent or quota credit. Explicit cancellation, scheduled expiry and existing completion recovery retain their own fenced operations. A later successful retry can use C3 only after complete storage observations and a fresh eligible-state check. B1 rechecks again before any permission escapes; parts can change concurrently, so E/K still validate the final manifest and stored parts.
+
+### Required resume acceptance scenarios
+
+These are future API/database/MinIO tests; documentation checks do not execute them.
+
+| Scenario | Required result |
+| --- | --- |
+| Page one succeeds, a later page times out or repeats its marker | Bounded recovery; 503 if still inconclusive; no complete/partial resume plan or new URL from that error path. |
+| Multipart disappears as completion, cancellation or expiry commits | Primary reread returns the winning authoritative result without resetting it or minting a replacement identity. |
+| Exact multipart is definitively absent while UPLOADING remains unexpired | 409 resume unavailable; preserve reservation/holds and leave explicit cancellation/expiry available. |
+| State/target or permission changes after a complete scan | Discard stale observations; return current/denied state or restart within the same budget. B1 still guards later URL issuance. |
+| Storage/primary recovery consumes the total budget | Stop retries and return 503 without lifecycle/accounting side effects or deadline extension. |
 
 Resume uses the same [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) as the first transfer. Only observed parts with matching numbers/exact sizes can be skipped as verified completed; a mismatch or unknown size cannot count as verified. The original S/P plan never changes to fit storage or a newly selected file. Every returned part permission uses B1's `partNumber`, `expectedBytes`, `url` and `requiredHeaders` descriptor; no resume-only route may issue unrestricted URLs. Missing qualification preserves the session and returns safe 503 for URL issuance.
 

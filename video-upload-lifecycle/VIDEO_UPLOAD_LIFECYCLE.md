@@ -197,24 +197,26 @@ sequenceDiagram
         alt Selected file does not match
             A-->>C: 409 File does not match upload
         else Selected file matches
-            loop Until every ListParts page is read
+            loop Until complete listing, missing storage or request budget exhausted
                 A->>S: ListParts with continuation marker
-                S-->>A: Part page and next marker
+                S-->>A: Valid page/marker, missing or UNKNOWN
             end
-
-            A->>A: Verify stored sizes; build completed/missing parts
-            A-->>C: Part size, completed parts, missing parts
-
-            Note over C: Browser skips completed parts
-
-            C->>A: Request URLs for missing parts
-            A->>D: Check B1 state/qualification/bytes
-            D-->>A: Session active
-            A-->>C: Same-size B1 URLs
-
-            loop Each missing part
-                C->>S: PUT exact bytes/checksum
-                S-->>C: Opaque ETag and checksum result
+            A->>D: Within budget: reauthorize/reread state, target and DB-time expiry
+            alt Complete listing and same eligible UPLOADING target
+                A->>A: Verify stored sizes; build completed/missing parts
+                A-->>C: Part size, completed parts, missing parts
+                Note over C: Browser skips completed parts
+                C->>A: Request URLs for missing parts
+                A->>D: Check B1 state/qualification/bytes
+                D-->>A: Session active
+                A-->>C: Same-size B1 URLs
+                loop Each missing part
+                    C->>S: PUT exact bytes/checksum
+                    S-->>C: Opaque ETag and checksum result
+                end
+            else Missing/inconclusive storage or concurrent state/target change
+                A->>A: C4 bounded fresh-target retry; no read/retry budget: 503
+                A-->>C: Current/denied/pending result; 409 missing/unavailable, 503 unresolved<br/>No partial plan/URL; no state, identity or quota mutation
             end
         end
     end
