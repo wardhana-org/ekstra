@@ -2,9 +2,11 @@
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
 
+MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
+
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
-Original source SHA-256 (LF normalized): `151013b836463c8a4416ac871acfe7b7bd67d12153a6984917df9d780caa0676`.
+Original source SHA-256 (LF normalized): `4c8086ba29d2ae2fb5a00ecfaadabbc4fc348d0c13fb1e4dcc7dce19d0162364`.
 
 | Process | Messages | Notes and section markers | Control statements, including branches and ends |
 | --- | ---: | ---: | ---: |

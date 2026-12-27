@@ -262,7 +262,7 @@ const prose = lines.flatMap((line, index) => {
   if (line.startsWith('- ')) return [{ line: index + 1, text: line.slice(2) }];
   return [];
 });
-node('RULES', 'scope', 'Creator Studio uploads original video.<br/>Browser sends parts directly to private S3-compatible storage.<br/>API owns authorization/upload state/jobs/recovery.<br/>Entitlements/HLS playback: separate lifecycle.', 'note');
+node('RULES', 'scope', 'Creator Studio uploads original video.<br/>Browser sends parts directly to private MinIO (S3 API).<br/>API owns authorization/upload state/jobs/recovery.<br/>Entitlements/HLS playback: separate lifecycle.', 'note');
 node('RULES', 'actors', [...actors].map(([key, name]) => `${shortActors.get(key)} = ${name}`).join('<br/>'), 'note');
 node('RULES', 'integrity', 'Opaque multipart ETags.<br/>Worker SHA-256: canonical full-object integrity.<br/>ffprobe: media structure.<br/>Lifecycle reaches publication; recovery intended for incomplete states.', 'note');
 for (const record of prose) {
@@ -293,6 +293,8 @@ const report = [...titles.keys()].map(letter => {
 const header = `# Complete master video upload flowchart
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
+
+MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
 
 One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; a single actor prefix denotes a self-message. Notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
@@ -345,6 +347,8 @@ const nodeSourceMap = [...compactIDs].map(([original, compact]) => {
 const coverage = `# Master flowchart source coverage
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
+
+MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 

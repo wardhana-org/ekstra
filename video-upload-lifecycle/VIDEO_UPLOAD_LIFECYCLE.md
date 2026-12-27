@@ -4,7 +4,7 @@
 > lifecycle and is not implemented yet.
 
 The creator uploads the original video through the web-based Creator Studio.
-The browser sends video parts directly to private S3-compatible storage while
+The browser sends video parts directly to private MinIO (S3 API) storage while
 the backend owns authorization, upload state, processing jobs, and recovery.
 
 ```mermaid
@@ -12,7 +12,7 @@ sequenceDiagram
     participant C as Creator Browser
     participant A as Backend API
     participant D as PostgreSQL
-    participant S as S3 Storage
+    participant S as MinIO (S3 API)
     participant O as Outbox Dispatcher
     participant Q as RabbitMQ
     participant W as Trusted Worker Coordinator
@@ -867,12 +867,17 @@ The lifecycle ends when the creator publishes the processed video and scheduled
 recovery has a path for every incomplete state. Member entitlement checks and
 HLS playback belong to the separate video-delivery lifecycle.
 
+MinIO is the intended provider; distribution, server/SDK versions, deployment
+and endpoints remain undecided. S3 terminology denotes the API. Provider-specific
+guarantees require verification; the [four follow-up findings](README.md#open-follow-up-audit)
+remain open.
+
 ## Deferred configuration choices
 
-The architecture fixes the checksum responsibilities without prematurely tying
-them to one S3-compatible provider. Before implementation, select and document:
+MinIO is the intended provider. Its distribution, server/SDK versions and
+deployment remain deferred. Before implementation, select and verify:
 
-- the provider-supported multipart checksum algorithm and capabilities;
+- the MinIO-supported multipart checksum algorithm and capabilities;
 - the byte ranges and sample size used by the browser resume fingerprint;
 - lease durations, renewal intervals and reconciliation windows based on measured processing times;
 - one maximum total processing-attempt count and retry backoff policy;

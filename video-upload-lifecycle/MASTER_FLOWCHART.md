@@ -2,6 +2,8 @@
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
+MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
+
 One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; a single actor prefix denotes a self-message. Notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
 Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. Generated control labels use Result, Run, Done, Skip and Joined; source conditions and branch labels remain intact. Loop nodes display their source condition directly; a Done edge applies only when that condition is satisfied, never as a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
@@ -36,11 +38,11 @@ ag["[A/D]Init fence: current ID/version/owner, DB-time valid lease, eligible sta
 ah["[A/S]Selection is not ownership; no transaction spans storage calls<br>History cannot promote/reset parent<br>Init abort needs durable abandonment and exact-target intent"]:::n
 pd(["Creator actions<br>Start/resume/cancel/complete/poll/publish"]):::e
 pe(["Schedules<br>Dispatch/upload reconciliation/processing recovery"]):::e
-pf["Creator Studio uploads original video.<br>Browser sends parts directly to private S3-compatible storage.<br>API owns authorization/upload state/jobs/recovery.<br>Entitlements/HLS playback: separate lifecycle."]:::n
-pg["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = S3 Storage<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = Trusted Worker Coordinator<br>P = Isolated Media Tools"]:::n
+pf["Creator Studio uploads original video.<br>Browser sends parts directly to private MinIO (S3 API).<br>API owns authorization/upload state/jobs/recovery.<br>Entitlements/HLS playback: separate lifecycle."]:::n
+pg["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = MinIO (S3 API)<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = Trusted Worker Coordinator<br>P = Isolated Media Tools"]:::n
 ph["Opaque multipart ETags.<br>Worker SHA-256: canonical full-object integrity.<br>ffprobe: media structure.<br>Lifecycle reaches publication; recovery intended for incomplete states."]:::n
 pi["Status: Proposed architecture. This describes the intended end-to-end lifecycle and is not implemented yet."]:::n
-pj["the provider-supported multipart checksum algorithm and capabilities;"]:::n
+pj["the MinIO-supported multipart checksum algorithm and capabilities;"]:::n
 pk["the byte ranges and sample size used by the browser resume fingerprint;"]:::n
 pl["lease durations, renewal intervals and reconciliation windows based on measured processing times;"]:::n
 pm["one maximum total processing-attempt count and retry backoff policy;"]:::n
