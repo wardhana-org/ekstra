@@ -10,6 +10,8 @@ The overview groups A–L into the main upload path and independent background p
 
 This records the provider choice only. MinIO distribution, server/SDK versions, deployment topology, endpoints and detailed enforcement mechanisms remain undecided. AWS links remain protocol references, not proof of equivalent behavior in the chosen MinIO release. Verify the required limits, checksum and recovery/cleanup guarantees against that release before enabling the pipeline. The four follow-up findings below remain unresolved.
 
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) now specifies exact per-part bytes, common URL/retry/resume rules and completion checks. Direct uploads must stay disabled until the chosen MinIO/SDK path proves enforcement. Follow-up finding 1 is **control specified; MinIO qualification pending**, not verified resolved. Findings 2–4 remain unchanged.
+
 ## Lifecycle overview
 
 ```mermaid
@@ -598,7 +600,7 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 
 These are separate from the eight original findings documented above. Selecting MinIO does not resolve them or establish MinIO-specific behavior:
 
-1. **[P1] Enforced part byte limits:** define storage-enforced sizes for each signed part upload, including the final part. See [B1](b-upload-parts.md#b1-obtain-signed-part-urls).
+1. **[P1] Enforced part byte limits — control specified; MinIO qualification pending:** the [shared contract](b-upload-parts.md#enforced-part-size-contract) defines exact full/final sizes and fail-closed admission/URL issuance. It remains open until real MinIO/SDK qualification proves the selected enforcement mechanism; no version or unverified header mechanism is selected here.
 2. **[P2] Atomic platform quota:** define shared quota reservation/accounting across concurrent uploads, retained media and confirmed cleanup. See [A2](a-initialize-upload.md#a2-reserve-or-reuse-an-initialization).
 3. **[P2] Initialization expiry:** define fenced expiry/abandonment for initialization states while retaining late UploadId discovery. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid).
 4. **[P2] Multipart abort settlement:** define and verify MinIO-specific completion proof for in-flight part uploads; retain cleanup reconciliation while uncertain. See [D3](d-cancel-or-expire.md#d3-abort-and-verify-the-multipart-upload). AWS abort semantics motivate the review but do not establish the selected MinIO release's guarantees.

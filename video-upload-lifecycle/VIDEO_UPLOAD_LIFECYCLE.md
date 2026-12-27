@@ -21,7 +21,7 @@ sequenceDiagram
     Note over A,S: Storage lookups return FOUND or VERIFIED_EXISTS,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN<br/>UNKNOWN never proves absence or authorizes deletion
 
     Note over A,D: Completion writes require owner/version, DB-time unexpired lease and eligible state<br/>Reclaim only expired leases; fencing cannot cancel issued storage requests
-    Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, expected size/metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
+    Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, admitted S/P and metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
     Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent
     Note over A,D: Parent: current init ID/version/owner/expiry<br/>History: immutable ID/provider/bucket/key; observed UploadIds
@@ -45,10 +45,10 @@ sequenceDiagram
     alt Authentication or authorization fails
         A-->>C: 401 or 403
     else Creator authorized
-        A->>A: Validate file type/size; charge quota only for a new reservation
+        A->>A: Validate file/size; qualify new admission/init and new-only quota
 
-        alt Invalid file or quota exceeded
-            A-->>C: 413 or 422
+        alt Invalid file/quota, or unqualified new admission/init
+            A-->>C: 413/422 invalid input; 503 unqualified, no new upload
         else Request valid
             A->>A: Hash initialization request
             A->>D: Reserve/load; new: lock authorized VIDEO DRAFT/version;<br/>replay never restores links
@@ -68,7 +68,7 @@ sequenceDiagram
                 A->>A: Generate unique initialization attempt ID
                 A->>A: Build attempt-specific private object key
                 Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
-                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: media/upload, required PRIMARY, next content version
+                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: media/upload, immutable S/P, required PRIMARY, next content version
                 D-->>A: Committed attempt ID/key, init version, owner and expiry
                 Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
                 Note over A,D: Close transactions before replies/storage<br/>Unknown commit: reread; no storage without confirmed claim
@@ -146,25 +146,25 @@ sequenceDiagram
             A-->>C: 403 Forbidden
         else Session expired, aborted, or failed
             A-->>C: Upload session unavailable
-        else Session not UPLOADING
-            A-->>C: Current upload state
+        else Not UPLOADING or byte enforcement unqualified
+            A-->>C: Current state or 503; no part URL
         else Session active
-            A->>A: Validate requested part range
-            A-->>C: Short-lived signed PUT URLs
+            A->>A: Validate part range; derive exact bytes
+            A-->>C: Size-bound URLs/expectedBytes/headers; invalid range: 400
 
             loop Each part, possibly in parallel
-                C->>S: PUT part with provider-supported checksum
+                C->>S: PUT exact bytes/checksum
 
                 alt Part accepted
                     S-->>C: ETag and checksum result
                     Note over C: Store part number, opaque ETag,<br/>and checksum locally
-                else Signed URL expired
-                    S-->>C: 403 Expired signature
+                else Confirmed permission expiry
+                    S-->>C: Permission expired
                     C->>A: Request replacement URL
-                    A-->>C: New signed URL
-                else Transient upload failure
+                    A-->>C: Same-size B1 URL
+                else Other upload error
                     S-->>C: Upload error
-                    Note over C: Retry part with backoff
+                    Note over C: Transient: retry with backoff<br/>Size/validation: stop unchanged retries
                 end
             end
 
@@ -201,18 +201,18 @@ sequenceDiagram
                 S-->>A: Part page and next marker
             end
 
-            A->>A: Build completed and missing part lists
+            A->>A: Verify stored sizes; build completed/missing parts
             A-->>C: Part size, completed parts, missing parts
 
             Note over C: Browser skips completed parts
 
             C->>A: Request URLs for missing parts
-            A->>D: Confirm session still UPLOADING
+            A->>D: Check B1 state/qualification/bytes
             D-->>A: Session active
-            A-->>C: New signed URLs
+            A-->>C: Same-size B1 URLs
 
             loop Each missing part
-                C->>S: PUT missing part with<br/>provider-supported checksum
+                C->>S: PUT exact bytes/checksum
                 S-->>C: Opaque ETag and checksum result
             end
         end
@@ -340,7 +340,7 @@ sequenceDiagram
                 A->>S: ListParts with continuation marker
                 S-->>A: VERIFIED_EXISTS page,<br/>CONFIRMED_NOT_FOUND, or UNKNOWN
             end
-            alt Multipart lookup is UNKNOWN
+            alt Multipart lookup or sizes UNKNOWN
                 A->>D: Keep COMPLETING and schedule reconciliation
                 A-->>C: 202 Completion pending
             else Multipart upload is CONFIRMED_NOT_FOUND
@@ -365,7 +365,7 @@ sequenceDiagram
                     A-->>C: 202 Completion pending
                 end
             else Multipart upload is VERIFIED_EXISTS
-                A->>A: Validate part count, order, opaque ETags<br/>and checksums against saved manifest
+                A->>A: Validate part count/order, exact sizes/total S,<br/>ETags/checksums against plan/manifest
                 alt Parts missing/invalid or repair already pending
                     A->>D: Close generation admission; record repair pending; read issuer/call history
                     A->>S: After proven quiescence: recheck object, then multipart only if object absent
@@ -720,8 +720,8 @@ sequenceDiagram
             else CONFIRMED_NOT_FOUND and automatic recovery permitted
                 A->>S: Inspect exact multipart UploadId and read all part pages
                 S-->>A: VERIFIED_EXISTS, CONFIRMED_NOT_FOUND, or UNKNOWN
-                alt VERIFIED_EXISTS
-                    A->>A: Validate stored manifest against uploaded parts
+                alt VERIFIED_EXISTS with known part sizes
+                    A->>A: Validate exact sizes/total S and stored manifest
                     alt Parts missing/invalid or repair already pending
                         A->>D: Close generation admission; record repair pending; read issuer/call history
                         A->>S: After proven quiescence: recheck object, then multipart only if object absent
@@ -766,7 +766,7 @@ sequenceDiagram
                     else Absent or lookup or verification UNKNOWN
                         A->>D: Preserve COMPLETING and unresolved call intents<br/>Do not fail while an earlier request may be in flight
                     end
-                else Multipart lookup is UNKNOWN
+                else Multipart lookup or sizes UNKNOWN
                     A->>D: Keep COMPLETING and schedule non-destructive recheck
                 end
             else Object lookup is UNKNOWN

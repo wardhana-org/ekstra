@@ -157,7 +157,7 @@ function emit(record, incoming) {
   }
   previousMessage = null;
   if (record.type === 'alt') {
-    node(record.section, id, 'Result?', 'decision', 'diamond');
+    node(record.section, id, '?', 'decision', 'diamond');
     connect(incoming, id);
     const tails = [];
     for (const branch of record.branches) {
@@ -262,7 +262,7 @@ const prose = lines.flatMap((line, index) => {
   if (line.startsWith('- ')) return [{ line: index + 1, text: line.slice(2) }];
   return [];
 });
-node('RULES', 'scope', 'Creator Studio uploads original video.<br/>Browser sends parts directly to private MinIO (S3 API).<br/>API owns authorization/upload state/jobs/recovery.<br/>Entitlements/HLS playback: separate lifecycle.', 'note');
+node('RULES', 'scope', 'Creator Studio uploads video.<br/>Browser sends parts directly to private MinIO (S3 API).<br/>API: authorization/upload state/jobs/recovery.<br/>Separate entitlement/HLS playback lifecycle.', 'note');
 node('RULES', 'actors', [...actors].map(([key, name]) => `${shortActors.get(key)} = ${name}`).join('<br/>'), 'note');
 node('RULES', 'integrity', 'Opaque multipart ETags.<br/>Worker SHA-256: canonical full-object integrity.<br/>ffprobe: media structure.<br/>Lifecycle reaches publication; recovery intended for incomplete states.', 'note');
 for (const record of prose) {
@@ -296,9 +296,11 @@ const header = `# Complete master video upload flowchart
 
 MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
 
+Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Findings 2–4 remain open.
+
 One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; a single actor prefix denotes a self-message. Notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
-Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. Generated control labels use Result, Run, Done, Skip and Joined; source conditions and branch labels remain intact. Loop nodes display their source condition directly; a Done edge applies only when that condition is satisfied, never as a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
+Solid arrows follow the original local control flow. Dotted arrows identify independent triggers, state-dependent handoffs, or cancellation signals. A response ends its request, not the entire lifecycle. Generated control labels use ?, Run, Done, Skip and Joined; the question-mark outcome nodes retain every source condition on their branch edges. Loop nodes display their source condition directly; a Done edge applies only when that condition is satisfied, never as a shortcut around outstanding work. D's cancellation and scheduled expiration have separate entry paths. Status polling, dispatch, reconciliation, and cleanup run independently. Notes supply context rather than additional executable operations.
 
 The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract), and finding 8's [draft/media association contract](README.md#draft-and-media-association-contract). All eight original findings are addressed at the specification level; implementation and runtime validation remain. The upload pipeline is not implemented yet.
 
@@ -349,6 +351,8 @@ const coverage = `# Master flowchart source coverage
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
 
 MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
+
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending; findings 2–4 are unchanged.
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 

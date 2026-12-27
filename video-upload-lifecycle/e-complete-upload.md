@@ -18,7 +18,7 @@ flowchart TD
     Result -->|Acquired| Context["Load retained generation, exact storage identity and all call history<br/>Continue E2; closed admission never authorizes another call"]
 ```
 
-The immutable manifest generation contains ordered part numbers, ETags, checksums, expected size/metadata and exact provider/bucket/key/S3 UploadId. Reclamation advances the ownership/fencing version only; it cannot replace that manifest or reopen closed call admission. Different submitted manifests remain 409 conflicts while COMPLETING. The same submitted manifest does not bypass pending repair. A replacement binds only to the next generation after the E3/K3 reopening gate commits UPLOADING.
+The immutable manifest generation contains ordered part numbers, ETags, checksums, admitted size/metadata and exact provider/bucket/key/S3 UploadId. Retain the reservation's server-owned S/P plan; expected total/part sizes cannot be enlarged by a client manifest or repair generation. Reclamation advances the ownership/fencing version only; it cannot replace that manifest or reopen closed call admission. Different submitted manifests remain 409 conflicts while COMPLETING. The same submitted manifest does not bypass pending repair. A replacement binds only to the next generation after the E3/K3 reopening gate commits UPLOADING.
 
 Required state writes check current owner/version/generation, an unexpired database-time lease and eligible state. Preserve call history across every owner/version and generation for the exact multipart upload. Missing history or an unknown claim commit requires authoritative resolution; it is not evidence that no completion could have been sent.
 
@@ -44,12 +44,17 @@ flowchart TD
     Verify -->|Found and valid| Commit["Recover through E5"]
     Verify -->|Found and invalid| Cleanup["Mark FAILED with durable DELETE_OBJECT intent<br/>Attempt exact deletion; L3 retries unresolved cleanup"]
     Verify -->|Absent or unknown| Preserve["Preserve COMPLETING and unresolved call intents<br/>Earlier completion may still be in flight<br/>Return 202; K handles deadline and operator review"]
-    Result -->|Exists| Repair{"Parts mismatch or repair already pending?"}
+    Result -->|Exists| Sizes["Validate all observed part sizes and summed bytes against immutable S/P<br/>Also check count/order, ETags and checksums against retained manifest"]
+    Sizes --> Known{"Size observations conclusive?"}
+    Known -->|No| Wait
+    Known -->|Yes| Repair{"Any mismatch or repair already pending?"}
     Repair -->|Yes| Gate["Use the shared reopening gate below<br/>Do not reopen on mismatch alone"]
     Repair -->|No| Complete["Continue E4 only under open generation admission"]
 ```
 
 Two absence observations at different times are not proof of failed completion. The final-object recheck also applies when a storage API reports NoSuchUpload. No automatic failure or destructive cleanup follows an unresolved completion outcome.
+
+Apply the [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) before every new completion call: each required part must have its exact server-derived length and all part bytes must sum to admitted S. The immutable S/P reservation, not a replacement client manifest, is authoritative for lengths. Known mismatches use the existing repair gate; unknown sizes keep COMPLETING with non-destructive reconciliation and never authorize CompleteMultipartUpload. Final-object recovery/verification still checks total size against S. These late checks are additional safeguards, not proof that the initial upload path enforced its limits.
 
 ### Shared E3/K3 reopening gate
 

@@ -4,9 +4,11 @@
 
 MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
 
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending; findings 2–4 are unchanged.
+
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
-Original source SHA-256 (LF normalized): `4c8086ba29d2ae2fb5a00ecfaadabbc4fc348d0c13fb1e4dcc7dce19d0162364`.
+Original source SHA-256 (LF normalized): `1cf6f91e07b34c75ef97c3643bb215c450ca67f026d3d0ffa5475e987317713f`.
 
 | Process | Messages | Notes and section markers | Control statements, including branches and ends |
 | --- | ---: | ---: | ---: |

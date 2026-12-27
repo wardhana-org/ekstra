@@ -36,7 +36,7 @@ Follow the [draft and media association contract](README.md#draft-and-media-asso
 flowchart TD
     Request["Initialization request"] --> Auth{"Authenticated and permitted<br/>owner or operator?"}
     Auth -->|No| Deny["Return 401 or 403"]
-    Auth -->|Yes| Validate{"File type and size valid?<br/>New-reservation quota is enforced in A2"}
+    Auth -->|Yes| Validate{"File type and server-derived size plan valid?<br/>New-reservation quota and qualification are checked in A2"}
     Validate -->|No| Invalid["Return 413 or 422"]
     Validate -->|Yes| Reserve["Continue to A2"]
 ```
@@ -50,24 +50,31 @@ flowchart TD
     State -->|Same key, different request| Conflict["Close transaction; return 409"]
     State -->|Existing usable or completed session| Existing["Close transaction; return original IDs and current upload state<br/>No reattachment or repeated content-version increment"]
     State -->|Active initialization lease| Pending["Close transaction; return 202 initialization pending"]
-    State -->|New reservation| Draft["Lock content; check platform, editing permission, VIDEO/DRAFT and expected version<br/>Check quota; keep transaction open for atomic media/upload/PRIMARY creation in A3"]
+    State -->|New reservation| Draft["Require qualified exact-size MinIO configuration<br/>Lock content; check platform, editing permission, VIDEO/DRAFT and expected version<br/>Check quota/size plan; keep transaction open for atomic reservation in A3"]
     Draft -->|Checks pass| Claim["Continue to A3 with reserved IDs<br/>No storage call yet"]
     Draft -->|Rejected| Reject["Rollback; 401/403, 404, 409 or quota 413/422<br/>No new media/upload/association or storage operation"]
-    State -->|Eligible initialization retry of existing reservation| Retry["Retain original media/upload and historical content identity<br/>Continue A3 under init fence; do not change associations"]
+    Draft -->|Qualification unavailable or unknown| Disabled["503 upload temporarily unavailable<br/>No new media/upload/PRIMARY or storage initialization; preserve existing state"]
+    State -->|Eligible initialization retry of existing reservation| Qualified{"Current MinIO/SDK exact-size configuration qualified?"}
+    Qualified -->|No or unknown| Disabled
+    Qualified -->|Yes| Retry["Retain original media/upload, immutable size plan and historical content identity<br/>Continue A3 under init fence; do not change associations"]
 ```
 
 The key identifies the reservation; the request hash includes `contentId` and the original `expectedContentVersion` to detect conflicting reuse. Reauthorize platform access on replay, then resolve the existing reservation before testing a new attachment precondition. A matching replay cannot restore an old PRIMARY after replacement/removal or draft deletion. Its recorded resulting content version is historical; reload the draft before a new edit. Existing reservations are not charged quota again on replay.
 
 An initialization retry keeps the application media/upload and idempotency key but creates a new initialization attempt ID and object key. It never reattaches media, increments content version or requires the old draft/version to remain editable. Reserved uploads can continue after detachment/deletion under existing platform permissions and upload fences. An expired lease permits a guarded claim; merely observing expiry does not grant ownership.
 
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) owns the immutable admitted size S, server-selected part size P and derived exact part lengths. Validate a supported positive/overflow-safe plan before a new reservation, and persist S/P with that reservation. Enforce the MinIO qualification prerequisite before new media/upload/PRIMARY creation or initialization retry; missing/unverified configuration returns safe 503. A0's existing draft is preserved. Read-only matching replays can still return original IDs/current state without issuing new permissions. This does not add platform-wide atomic quota accounting; follow-up finding 2 remains open.
+
 ## A3. Create the storage upload
 
 ```mermaid
 flowchart TD
-    Attempt["Generate unique attempt ID and private object key"] --> Save["New reservation: under draft lock, create media/upload and required PRIMARY<br/>Replace prior PRIMARY and increment content version once<br/>New/retry: abandon prior init attempt if present; insert/switch attempt<br/>Increment init version, assign owner/lease and commit"]
+    Attempt["Generate unique attempt ID and private object key"] --> Save["New reservation: persist immutable S/P with media/upload and required PRIMARY under draft lock<br/>Replace prior PRIMARY and increment content version once<br/>New/retry: abandon prior init attempt if present; insert/switch attempt<br/>Increment init version, assign owner/lease and commit"]
     Save --> Confirm{"Claim commit confirmed?"}
     Confirm -->|No or unknown| Reread["Reread primary; no storage without confirmed ownership<br/>Return pending if ownership cannot be established"]
-    Confirm -->|Yes| Create["S3 CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
+    Confirm -->|Yes| Qualified{"Current exact-size configuration still qualified?"}
+    Qualified -->|No or unknown| Disabled["503; preserve committed reservation under existing fences<br/>Issue no MinIO initialization call"]
+    Qualified -->|Yes| Create["MinIO CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
     Create --> Result{"Storage result?"}
     Result -->|Retryable or unknown| Retry["Preserve attempt for reconciliation<br/>Init-fenced INITIALIZING_RETRYABLE and lease release<br/>Client retries with same key"]
     Result -->|Permanent failure| Failed["Init-fenced initialization FAILED<br/>Return terminal failure only after confirmed state write"]

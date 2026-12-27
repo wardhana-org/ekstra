@@ -78,7 +78,10 @@ flowchart TD
     Inspect["Inspect multipart upload"] --> Result{"Multipart result?"}
     Result -->|Unknown| Wait["Preserve COMPLETING; schedule read-only recheck"]
     Result -->|Absent| Recheck["Recheck final object after multipart disappearance"]
-    Result -->|Exists| Repair{"Repair pending or parts mismatch?"}
+    Result -->|Exists| Sizes["Read all part sizes/count/order and retained ETags/checksums<br/>Require exact immutable S/P lengths and total S"]
+    Sizes --> Known{"Size observations conclusive?"}
+    Known -->|No| Wait
+    Known -->|Yes| Repair{"Repair pending or any parts mismatch?"}
     Repair -->|Yes| Gate["Close admission and retain pending repair under current fence<br/>Resolve all issuer/call history across owners and SDK sends<br/>Use shared E3 gate with fresh object/multipart checks after proof"]
     Gate --> Safe{"Reopening proof and guarded transaction confirmed?"}
     Safe -->|Yes| Reopen["UPLOADING with next manifest generation and advanced fence<br/>Owner released; old generation/history retained; B/C can repair"]
@@ -96,6 +99,8 @@ flowchart TD
 ```
 
 All recovery commits, reopening, review updates and cleanup-intent creation require current completion owner/version/generation, eligible state and an unexpired database-time lease. Reopening also checks unchanged proof/history revision, closed admission, pending repair, fresh absent-object/live-multipart observations, no review flag and deadline not reached. Failed or uncertain commits are resolved on the primary; if the authoritative state advanced, honor it rather than resetting it. The shared gate's commit-resolution paths apply here too.
+
+K3 uses the same [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) as E: actual stored sizes must match the immutable reservation's full/final part lengths and total S before any new completion call. Known mismatches enter the existing repair gate; unknown sizes remain COMPLETING and reconcile without completing or inferring invalid media. A new manifest cannot enlarge the reservation. Verified final-object recovery retains the total-size check against S. K1/K2 do not initialize new storage uploads; any creator initialization retry follows A's qualification gate, and resumed part permissions always follow B1.
 
 An admitted sender may dispatch after losing its lease; closing admission prevents new intents but cannot cancel previously admitted or already-issued calls. Retain these possibilities until every issuer and SDK attempt is conclusively settled. Lease expiry, an absent dispatch marker, a final failed retry or repeated absence observations cannot substitute for proof. A historical success never authorizes reopening that multipart upload. Late reports update history only, without parent transitions or admission changes.
 

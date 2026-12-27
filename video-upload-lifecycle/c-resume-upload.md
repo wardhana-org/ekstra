@@ -37,13 +37,15 @@ The fingerprint uses size, `lastModified`, and sampled SHA-256 from the beginnin
 flowchart TD
     List["ListParts with continuation marker"] --> More{"More pages?"}
     More -->|Yes| List
-    More -->|No| Build["Build completed and missing part lists"]
+    More -->|No| Build["Match observed part numbers/sizes to immutable S/P<br/>Build verified completed and missing/invalid part lists"]
     Build --> Return["Return part size and lists to browser<br/>Skip completed parts"]
-    Return --> URLs["Request URLs for missing parts<br/>Confirm session still UPLOADING"]
-    URLs --> Put["Upload missing parts with checksums<br/>Retain returned ETags and checksum results"]
+    Return --> URLs["Request missing/replacement permissions through B1<br/>Recheck state, qualification and original exact byte allowances"]
+    URLs --> Put["Send exact-sized Blobs with qualified constraints/checksums<br/>Retain returned ETags and checksum results"]
     Put --> B["Continue B, then complete through E"]
 ```
 
 URL authorization and transfer retries are detailed in [B](b-upload-parts.md). The source diagram does not specify additional resume-error branches for inconclusive or missing `ListParts` results.
 
-When completion is pending, do not advertise repair or issue replacement part URLs until the [E3/K3 reopening gate](e-complete-upload.md#shared-e3k3-reopening-gate) confirms UPLOADING. Repair-pending and closed admission survive completion ownership changes; they are not a resumable session by themselves. After confirmed reopening, discover current parts through the existing resume flow and submit the next manifest through E. Existing request/response fields stay unchanged, and previously issued storage requests may still finish.
+Resume uses the same [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) as the first transfer. Only observed parts with matching numbers/exact sizes can be skipped as verified completed; a mismatch or unknown size cannot count as verified. The original S/P plan never changes to fit storage or a newly selected file. Every returned part permission uses B1's `partNumber`, `expectedBytes`, `url` and `requiredHeaders` descriptor; no resume-only route may issue unrestricted URLs. Missing qualification preserves the session and returns safe 503 for URL issuance.
+
+When completion is pending, do not advertise repair or issue replacement part URLs until the [E3/K3 reopening gate](e-complete-upload.md#shared-e3k3-reopening-gate) confirms UPLOADING. Repair-pending and closed admission survive completion ownership changes; they are not a resumable session by themselves. After confirmed reopening, discover current parts through the existing resume flow and submit the next manifest through E. Existing resume request inputs remain; part-permission responses follow B1's extended descriptor, and previously issued storage requests may still finish.
