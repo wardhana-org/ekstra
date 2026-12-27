@@ -45,7 +45,7 @@ flowchart TD
     Result -->|No or unknown| Pending["Retain intent and history; periodic sweeps with backoff<br/>Flag prolonged uncertainty; never close on a retry cap"]
     Result -->|Yes| Proof{"Writer closed, writes settled and scan started after confirmed proof?"}
     Proof -->|No or unknown| Pending
-    Proof -->|Yes| Finish["Fenced completion transaction<br/>Recheck target, abandonment, active refs and scan proof revision"]
+    Proof -->|Yes| Finish["Quota-first fenced completion transaction<br/>Recheck target, abandonment, active refs, ledger and scan proof revisions<br/>Finish intent/aggregate and credit only proven target capacity together"]
     Finish --> Commit{"Completion commit confirmed?"}
     Commit -->|Yes| Done["Finish prefix intent; apply existing aggregate cleanup rules"]
     Commit -->|No or unknown| Resolve["Resolve on primary; no speculative completion<br/>Preserve committed outcome or retain pending work"]
@@ -62,6 +62,8 @@ Visit every page of the exact prefix, including versions and delete markers when
 
 Retain the deduplicated intent, necessary history, last observation/error, next check and review state. Sweeps have bounded work and backoff, but unresolved cleanup has no automatic terminal retry cap or archival expiry. Operator review flags prolonged uncertainty while reconciliation continues. Missing proof may leave the intent pending indefinitely under the selected existing upload design.
 
+The [platform quota contract](a-initialize-upload.md#platform-quota-contract) retains used charges and necessary holds for this exact abandoned attempt, including retained versions and unknown SDK writes. Current inventory emptiness, READY or presumed worker death does not release them. Credit independently proven absent/unconsumable entries exactly once with quota-first ledger/counter updates under the final target/owner/proof guards. Other attempts and retained active media keep their own charges.
+
 ## L3. Retry pending storage cleanup
 
 ```mermaid
@@ -76,9 +78,9 @@ flowchart TD
     Object --> Result
     Prefix --> Result
     Result -->|Confirmed absent| Kind{"Is this a prefix intent?"}
-    Kind -->|No| Finish["Finish exact intent under current cleanup fence<br/>Resolve unknown completion on primary"]
+    Kind -->|No| Finish["Quota-first if credit may apply; recheck exact cleanup/ledger guards<br/>Finish intent and only proven quota credits; resolve unknown commit together"]
     Kind -->|Yes| Proof{"Confirmed writer closure, settled writes and post-proof full empty scan?"}
-    Proof -->|Yes| Check["Recheck abandoned/non-active target and scan evidence revision<br/>Commit under current cleanup lease/version"]
+    Proof -->|Yes| Check["Quota first; recheck abandoned/non-active target, ledger and scan evidence<br/>Commit eligible intent/accounting under current cleanup lease/version"]
     Check --> Commit{"Completion commit confirmed?"}
     Commit -->|Yes| Aggregate
     Commit -->|No or unknown| Resolve["Resolve on primary before reporting completion"]
@@ -103,9 +105,30 @@ Every prefix retry uses L2's completion contract; this generic path cannot close
 
 The [session cleanup completion contract](README.md#session-cleanup-completion-contract) governs every aggregate update. Cancellation becomes ABORTED and expiration becomes EXPIRED only after every required session intent is durably finished, retained historical discovery is settled and no unresolved operation can add another cleanup target. Until then keep the accepted pending state and `cleanup_pending=true`, even after the canonical multipart upload is gone. Other lifecycle states are preserved while their own cleanup summary reflects the full aggregate: invalid media remains FAILED and active/newer attempts are never reset. Unknown results/timeouts do not prove deletion. This addresses earlier review concern 4 and original finding 7; original finding 4 additionally requires the writer-settlement gate above.
 
-Use short parent-first serialized transactions for intent/discovery updates and final session checks, alongside each child's independent ownership fence. Intent completion and aggregate completion are distinct: an exact intent can finish without the session finishing. A historical record's cleanup lease grants no authority to reset an active/newer initialization attempt. The finalizer rechecks current pending state and accepted target, then commits the terminal state and cleared flag together. Resolve an unknown finalization on the primary; never report completion from a stale scan or unconfirmed commit.
+Use short serialized transactions alongside each child's independent fence. If ledger/balances might change, acquire quota before parent/child locks; otherwise retain the existing parent-first order. Never upgrade to quota while holding those locks. Intent completion, session aggregate completion and eligible quota credit are distinct guarded decisions: one may finish while another remains pending. A historical cleanup lease grants no authority to reset an active/newer attempt. The finalizer rechecks current pending state and accepted target before changing terminal state/flag. Resolve an unknown commit's workflow/ledger deltas together on the primary; never credit from a stale scan or report unconfirmed completion.
 
 Each scheduled L3 pass also scans pending cancellation/expiration sessions independently of due intents. Reevaluate the full required intent/discovery set after progress, including when the last unresolved discovery settles without producing another intent. This adds no scheduler or work queue. Missing proof can keep a session pending indefinitely; existing bounded retries and operator review retain responsibility.
+
+### Reconcile pending quota releases
+
+```mermaid
+flowchart TD
+    Find["Existing L3 schedule selects unresolved ledger-release candidates<br/>Include terminal parents and finished intents"] --> Observe["Bounded read-only reconciliation of exact target and retained evidence<br/>No transaction/lock spans storage; selection grants no credit"]
+    Observe --> Guard["Quota-first transaction: reread ledger version, immutable identity and current proof<br/>Check cleanup ownership where applicable; preserve active/other targets"]
+    Guard --> Proven{"Target absent or capacity never written/unallocated<br/>and no authority/late write can consume it?"}
+    Proven -->|Yes| Credit["Atomically transition eligible ledger entry and matching U/R delta once"]
+    Proven -->|No, stale or unknown| Hold["Keep necessary charge/hold and durable backoff<br/>Report prolonged holds, quota drift and unavailable evidence"]
+    Credit --> Result{"Commit confirmed?"}
+    Result -->|Yes| Done["Keep confirmed credit; repeated observations add no delta"]
+    Result -->|No or unknown| Resolve["Serialized primary resolution of original transition<br/>No repeated credit or speculative free capacity"]
+    Resolve -->|Credit committed or entry already released| Done
+    Resolve -->|Rollback; expected entry/proof still current| Guard
+    Resolve -->|Newer conflicting state or unresolved| Hold
+```
+
+Partial credit requires independently proven entries. A finished intent or ABORTED/EXPIRED/FAILED/READY alone cannot release a writer hold or retained version. In particular, the multipart settlement proof remains follow-up finding 4: do not turn an abort/NoSuchUpload observation into quota credit. Missing initialization expiry remains finding 3, so an unresolved reservation stays charged. Preserve the ledger, target history and proof provenance until safely accounted; no retry cap or operator-review flag creates free capacity. This pass adds no new service, queue or public status.
+
+Keep original/generated objects and retained versions charged until their appropriate evidence is conclusive. A storage copy reused by two drafts has one charge; draft removal is not physical deletion. Record account balances, denials, deferred processing, hold ages, drift and unresolved transitions through existing diagnostics/L4 operator reporting. PostgreSQL acceptance and MinIO evidence tests remain future implementation requirements.
 
 ### Discover abandoned initialization uploads
 

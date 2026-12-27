@@ -31,7 +31,10 @@ Unknown native termination quarantines its charged execution slot/workspace and 
 
 ```mermaid
 flowchart TD
-    Start["Optional progress UPLOADING_OUTPUTS"] --> Put["W PUTs sealed accepted regular files to exact attempt targets<br/>P has no storage access; local retries preserve intended bytes"]
+    Start["Optional progress UPLOADING_OUTPUTS"] --> Budget["W verifies exact attempt's allocated output/write budget<br/>Reserve additional capacity before any extra target/version/retry footprint"]
+    Budget --> Available{"Required footprint fully covered?"}
+    Available -->|Yes| Put["W PUTs sealed accepted regular files to exact attempt targets<br/>P has no storage access; retries preserve bytes and remain quota-bounded"]
+    Available -->|No or unknown| Failure
     Put --> Result{"Required uploads confirmed?"}
     Result -->|Incomplete or unknown after bounded PUT retries| Reconcile["Inspect exact inventory to resolve stored outputs"]
     Reconcile --> Verify
@@ -48,11 +51,13 @@ Native-stop, safe-collection and sealed-staging checks precede this stage. W upl
 
 Attempt prefixes prevent overwriting another attempt's outputs. Cancellation stops new operations but cannot cancel every in-flight storage request. The [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract) requires separate evidence that the writer is closed and issued writes have settled. A verified inventory can establish valid outputs for finalization without proving that every earlier concurrent PUT has finished; it does not establish cleanup settlement. No local failure or unknown finalization authorizes deleting an active or uncertain prefix.
 
+The [platform quota contract](a-initialize-upload.md#platform-quota-contract) reserves bounded O upfront and assigns capacity to an exact attempt in G1. Writes and SDK retries may not exceed that allocation; reserve extra possible object/version footprint before dispatch. An opaque SDK retry path with unbounded/unbudgeted copies is not enabled. A budget error after claiming stops dependent stages and follows H4's existing operational recovery; it does not mislabel the source or spend another attempt's hold. Unavailability known before claiming uses G1's quota deferral without a count increment.
+
 ## H3. Finalize the active media version
 
 ```mermaid
 flowchart TD
-    Finalizing["Optional progress FINALIZING"] --> Commit["Atomically save active prefix, output metadata and READY<br/>Require current job/attempt/version/owner<br/>Eligible state and DB-time unexpired lease"]
+    Finalizing["Optional progress FINALIZING"] --> Commit["Quota-first: atomically capture verified output bytes from R into U with ledger<br/>Save active prefix, output metadata and READY; preserve unresolved holds<br/>Require current job/attempt/version/owner, eligible state and DB-time valid lease"]
     Commit --> Result{"Database result?"}
     Result -->|Commit confirmed| Ready["Record durable READY disposition"]
     Result -->|Confirmed rollback; same attempt authorized| Budget{"Retry fits all budgets?"}
@@ -69,6 +74,8 @@ flowchart TD
 ```
 
 The serialized reread must resolve the earlier transaction before interpreting an absent READY state as rollback. Match the durable active prefix and metadata to determine what committed; a later terminal version is an obsolete-delivery result, not authority to publish an old prefix. Retry the finalization write idempotently while still authorized, without rerunning transcoding. An expired or replaced lease cannot be revived by reconnecting. Unknown outcomes never permit deleting candidate outputs.
+
+Capture known output payload/version bytes from the exact attempt's reservation in the same transaction as READY. Release an unused remainder only when it is proven unconsumable; keep necessary holds for unresolved issued writes or retained versions. A verified current inventory is not proof that every earlier SDK write settled. Quota-first ordering does not replace worker fences, and an unknown finalization resolves ledger/counters and READY together before repeating any delta. Failure/retry likewise retains stored charges and unresolved holds until independently eligible cleanup.
 
 READY finalization changes media/processing records only. Under the [draft and media association contract](README.md#draft-and-media-association-contract), detaching/replacing a video or deleting its draft does not automatically stop an already reserved upload/attempt. It may finish into private platform inventory and still counts toward applicable storage quotas. No worker/recovery callback acquires content ownership, creates a draft, restores PRIMARY or publishes content. J reloads the current draft/version/association before any publication; a READY notification alone grants no such authority.
 

@@ -106,9 +106,11 @@ No completion call follows an unknown admission commit. Track every possible SDK
 
 ```mermaid
 flowchart TD
-    Transaction["Fenced transaction: upload UPLOADED, media QUEUED<br/>Create unique job and outbox event; clear operator-review flag"] --> Result{"Commit confirmed?"}
+    Transaction["Quota-first fenced transaction: capture admitted original S from R into U<br/>Upload UPLOADED, media QUEUED; unique job/outbox; clear review<br/>Commit original ledger/counters and workflow together; retain output O"] --> Result{"Commit confirmed?"}
     Result -->|Yes| Queued["202 media QUEUED; F dispatches when due"]
     Result -->|Failed or response lost| Recover["Preserve object and reread database outcome<br/>503 retry completion; K retries idempotently"]
 ```
 
 Resolved concerns 1 and 2: the saved manifest enables recovery after a crash before completion; rechecks and the pending/review path handle ambiguous completion without falsely declaring failure. Numeric timing remains deferred configuration.
+
+All verified-object recovery paths use this same [platform quota transition](a-initialize-upload.md#platform-quota-contract). Lock quota before the completion parent/ledger, then recheck current owner/version/generation, lease and eligible state. The original charge is captured once by its stable reservation identity; matching completion retries cannot capture S again. An unknown commit resolves the workflow and ledger together on the primary, not as an isolated counter retry. Output O remains reserved even after original completion. Invalid originals remain charged/held until their exact deletion and possible writers are conclusively settled; FAILED or a cleanup-intent flag alone grants no credit.

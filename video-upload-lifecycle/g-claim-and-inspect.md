@@ -13,12 +13,16 @@ flowchart TD
     Delivery["Receive delivery; leave unacknowledged"] --> Admission["Validate enforced profile and reserve host execution/staging capacity"]
     Admission --> Capacity{"Sandbox and capacity admission available?"}
     Capacity -->|No| Handoff
-    Capacity -->|Yes| Claim["Atomically check due time and shared attempt limit<br/>Claim and increment count only on success"]
+    Capacity -->|Yes| Claim["Quota-first transaction: recheck job/due/attempt limit<br/>Assign allocatable output budget to exact attempt; reserve additional capacity if needed<br/>Claim and increment count only on success; commit ledger/counters together"]
     Claim --> Result{"Confirmed job/claim result?"}
     Result -->|READY or permanently FAILED| Duplicate["Coordinator ACKs duplicate"]
     Result -->|Another valid owner| Active["ACK duplicate; owner continues<br/>L1 recovers abandonment after expiry"]
     Result -->|Expired PROCESSING attempt confirmed recoverable by L1| Expired["ACK obsolete delivery; L1 fences expiry and schedules continuation"]
     Result -->|Not due; due outbox event confirmed| Early["ACK early duplicate"]
+    Result -->|Eligible but quota unavailable or account durably blocked| Defer["Keep QUEUED/RETRYING; set future due time and one deduplicated outbox event<br/>No attempt/count increment or budget grant; release unused host admission"]
+    Defer --> Deferred{"Deferred state/outbox commit confirmed?"}
+    Deferred -->|Yes| WaitAck["Coordinator ACKs only after independent continuation is durable"]
+    Deferred -->|No or unknown| Resolve
     Result -->|Limit exhausted before claim| Failed["Commit FAILED and operator review<br/>No new attempt or retry event"]
     Failed --> Durable{"Commit confirmed?"}
     Durable -->|Yes| Ack["Coordinator ACKs durable pre-claim failure"]
@@ -35,6 +39,10 @@ flowchart TD
 The recovery budget covers repeated claim/state resolution, not just each individual database call. If a claim committed but its response was lost, recover that same attempt before doing work; do not create another claim or count increment. Unknown outcomes do not prove a stale lease. A not-due job without a confirmed durable continuation requires reconciliation, not an early ACK.
 
 Capacity admission precedes the claim and attempt-count increment. Reserve profiles, staging quotas and headroom across all workers sharing a node; quarantined workspaces/slots remain charged. No capacity or missing enforcement means bounded unclaimed handoff and paused intake, not an unrestricted parser. Release an unused reservation after a duplicate/rejected claim; after claiming, release it only under the execution/workspace lifecycle. Runtime setup failures after claiming use H4's operational policy.
+
+Host capacity and [platform storage quota](a-initialize-upload.md#platform-quota-contract) are separate budgets. Allocate unspent admission O to the new attempt without charging it twice. Never reassign an earlier attempt's uncertain hold to its successor; reserve additional footprint under the quota lock before a new claim if needed. The transaction takes quota first, then existing job/media/ledger locks, and rechecks all job/due/ownership conditions before changing count or capacity.
+
+If quota is unavailable but an eligible job can be durably deferred, keep its QUEUED/RETRYING state with a future due time and exactly one independent due outbox continuation. Use bounded delay/backoff and diagnostics for prolonged waits; do not create a new processing status, scheduler or processing attempt. A duplicate sees the authoritative state/event. If accounting or the defer commit is unresolved, grant no budget and use existing primary resolution/NACK handling. Lease renewal and read-only duplicate checks never create another original charge or release an old hold.
 
 Use manual acknowledgments and prefetch equal to budgeted worker concurrency. The consumer timeout exceeds bounded pre-claim admission, maximum attempt duration, resolution, stop/handoff time and a margin. Settlement belongs to the original delivery's channel and tag. Channel failure cancels associated local attempts and requeues outstanding deliveries; an old tag cannot settle a delivery on a replacement channel. A lost consumer settlement can cause redelivery; G1 must resolve it through durable job state.
 

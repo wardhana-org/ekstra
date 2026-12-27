@@ -23,7 +23,7 @@ sequenceDiagram
     Note over A,D: Completion writes require owner/version, DB-time unexpired lease and eligible state<br/>Reclaim only expired leases; fencing cannot cancel issued storage requests
     Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, admitted S/P and metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
-    Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent
+    Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent<br/>Quota: platform-first ledger/state; capture S/outputs; proof-only release
     Note over A,D: Parent: current init ID/version/owner/expiry<br/>History: immutable ID/provider/bucket/key; observed UploadIds
     Note over A,D: Init fence: current ID/version/owner, DB-time valid lease, eligible state<br/>Retry atomically abandons old ID, creates new ID/key, switches parent and advances ownership<br/>Abandonment is irreversible
     Note over A,S: Selection is not ownership; no transaction spans storage calls<br/>History cannot promote/reset parent<br/>Init abort needs durable abandonment and exact-target intent
@@ -51,7 +51,7 @@ sequenceDiagram
             A-->>C: 413/422 invalid input; 503 unqualified, no new upload
         else Request valid
             A->>A: Hash initialization request
-            A->>D: Reserve/load; new: lock authorized VIDEO DRAFT/version;<br/>replay never restores links
+            A->>D: Quota-first reserve/load; new: VIDEO DRAFT/version;<br/>replay never restores links
             Note right of D: Unique platform ID<br/>+ idempotency key<br/>+ request hash
 
             alt Idempotency or new-draft preconditions rejected
@@ -68,7 +68,7 @@ sequenceDiagram
                 A->>A: Generate unique initialization attempt ID
                 A->>A: Build attempt-specific private object key
                 Note right of A: originals/{platformId}/{mediaId}/<br/>{initializationAttemptId}/source
-                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: media/upload, immutable S/P, required PRIMARY, next content version
+                A->>D: Commit: abandon old ID, create/switch ID/key,<br/>advance init version, assign lease;<br/>new: hold S+O with media/upload, S/P, required PRIMARY, next content version
                 D-->>A: Committed attempt ID/key, init version, owner and expiry
                 Note over A,D: A retry uses the same idempotency key<br/>but creates a new attempt ID and object key
                 Note over A,D: Close transactions before replies/storage<br/>Unknown commit: reread; no storage without confirmed claim
@@ -146,7 +146,7 @@ sequenceDiagram
             A-->>C: 403 Forbidden
         else Session expired, aborted, or failed
             A-->>C: Upload session unavailable
-        else Not UPLOADING or byte enforcement unqualified
+        else State/byte-enforcement/quota-hold preconditions unmet
             A-->>C: Current state or 503; no part URL
         else Session active
             A->>A: Validate part range; derive exact bytes
@@ -235,7 +235,7 @@ sequenceDiagram
 
             alt CONFIRMED_NOT_FOUND
                 S-->>A: Multipart upload definitively absent
-                A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate for ABORTED
+                A->>D: Quota-first intent/session gate for ABORTED; proof-only credit
                 A-->>C: Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted
             else VERIFIED_EXISTS
                 S-->>A: Multipart upload still exists
@@ -274,7 +274,7 @@ sequenceDiagram
 
                 alt CONFIRMED_NOT_FOUND
                     S-->>A: Multipart upload definitively absent
-                    A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate for EXPIRED
+                    A->>D: Quota-first intent/session gate for EXPIRED; proof-only credit
                 else VERIFIED_EXISTS
                     S-->>A: Multipart upload still exists
                     A->>D: Keep EXPIRE_PENDING<br/>and cleanup_pending = true
@@ -316,7 +316,7 @@ sequenceDiagram
             A->>A: Verify size, media metadata,<br/>and provider checksum against saved manifest
             alt Verification is VALID
                 Note over A,S: Previous S3 completion succeeded<br/>but database update did not
-                A->>D: Recover upload, job, and outbox transaction
+                A->>D: Capture S; recover upload/job/outbox
                 Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
                 alt Recovery transaction succeeds
                     D-->>A: Recovery committed
@@ -348,7 +348,7 @@ sequenceDiagram
                 S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
                 alt Recheck FOUND and verification is VALID
                     A->>A: Verify size, metadata and checksum against saved manifest
-                    A->>D: Recover upload, job, and outbox transaction
+                    A->>D: Capture S; recover upload/job/outbox
                     Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
                     alt Recovery transaction succeeds
                         A-->>C: 202 Media QUEUED
@@ -389,7 +389,7 @@ sequenceDiagram
                         S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
                         alt FOUND and verification is VALID
                             A->>A: Verify size, metadata and provider checksum
-                            A->>D: Commit upload, job, and outbox
+                            A->>D: Capture S; commit upload/job/outbox
                             Note right of D: Require current completion version and owner<br/>Upload = UPLOADED, media = QUEUED<br/>Unique job and outbox event, clear operator-review flag
                             alt Transaction succeeds
                                 D-->>A: Transaction committed
@@ -458,7 +458,7 @@ sequenceDiagram
     Note over W,Q: Unresolved recovery: stop work, preserve outputs, individual basic.nack requeue=true multiple=false<br/>Sustained DB outage: pause intake; resume after health probes with backoff/jitter<br/>Channel loss requeues unacked deliveries; cancellation alone does not
 
     W->>W: Reserve enforced sandbox capacity; unavailable admission uses unclaimed handoff
-    W->>D: If admitted, claim due job below shared attempt limit; create attempt atomically
+    W->>D: Quota-first claim with output hold;<br/>or defer via one due event, no new attempt
     D-->>W: Confirmed claim/state after bounded resolution, or unresolved
 
     alt Admission unavailable or claim unresolved after bounded recovery
@@ -471,8 +471,8 @@ sequenceDiagram
         Note over W,D: Current owner continues; L1 recovers abandonment after expiry
     else Confirmed expired PROCESSING attempt recoverable by L1
         W->>Q: ACK obsolete delivery; L1 fences expiry and schedules continuation
-    else Job not due yet
-        W->>Q: ACK early duplicate, durable due outbox event remains
+    else Job not due or durably quota-deferred
+        W->>Q: ACK only with independent due outbox event
     else Attempt limit exhausted before claim
         W->>D: Commit FAILED and operator review; no new attempt or retry event
         alt Failure commit confirmed after bounded resolution
@@ -532,6 +532,7 @@ sequenceDiagram
                         W->>W: Classify failure for H4; skip upload and finalization
                     else Generation succeeds; sandbox stopped and outputs accepted
                         W->>D: Optional progress UPLOADING_OUTPUTS
+                        W->>D: Cover target/version/retry footprint before writes; quota failure uses H4
                         loop Each required rendition or artifact
                             W->>S: PUT media/{mediaId}/attempts/{attemptId}/...
                             alt Artifact stored
@@ -547,7 +548,7 @@ sequenceDiagram
 
                         alt Inventory FOUND and all required outputs verify
                             W->>D: Optional progress FINALIZING
-                            W->>D: Atomically commit active prefix, output metadata and READY under worker fence
+                            W->>D: Quota-first capture output bytes with READY/active prefix/metadata under worker fence
                             alt READY commit confirmed
                                 D-->>W: READY committed
                             else Confirmed rollback and same attempt remains authorized
@@ -706,7 +707,7 @@ sequenceDiagram
             alt FOUND
                 A->>A: Verify size, media metadata and provider checksum against saved manifest
                 alt Verification is VALID
-                    A->>D: Recover UPLOADED, job and outbox
+                A->>D: Recover UPLOADED, quota S, job/outbox
                     Note right of D: Fenced transaction, unique job and event<br/>Clear review flag only after verified recovery
                 else Verification is INVALID
                     A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
@@ -743,7 +744,7 @@ sequenceDiagram
                             S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
                             alt FOUND and verification is VALID
                                 A->>A: Verify size, metadata and checksum against saved manifest
-                                A->>D: Recover UPLOADED, job and outbox
+                                A->>D: Recover UPLOADED, quota S, job/outbox
                             else FOUND and verification is INVALID
                                 A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
                                 A->>S: Attempt deletion of positively identified invalid object
@@ -758,7 +759,7 @@ sequenceDiagram
                     S-->>A: FOUND, CONFIRMED_NOT_FOUND, or UNKNOWN
                     alt Recheck FOUND and verification is VALID
                         A->>A: Verify size, metadata and checksum against saved manifest
-                        A->>D: Recover UPLOADED, job and outbox
+                        A->>D: Recover UPLOADED, quota S, job/outbox
                     else Recheck FOUND and verification is INVALID
                         A->>D: Atomically mark upload and media FAILED<br/>and persist exact DELETE_OBJECT cleanup intent
                         A->>S: Attempt deletion of positively identified invalid object
@@ -810,7 +811,7 @@ sequenceDiagram
             S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
 
             alt Prefix absent in full post-settlement scan; closure proof confirmed
-                A->>D: Fenced finish; recheck abandonment, active refs and scan proof
+                A->>D: Fenced quota-first finish; recheck abandonment/active refs/scan proof; credit proven holds
             else Objects remain, storage UNKNOWN or writer settlement unproven
                 A->>D: Retain intent; repeat sweeps with backoff; flag prolonged uncertainty
             end
@@ -840,7 +841,7 @@ sequenceDiagram
             end
             S-->>A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN
             alt CONFIRMED_NOT_FOUND and prefix post-settlement scan proven when applicable
-                A->>D: Finish exact intent under cleanup fence;<br/>apply session completion gate
+                A->>D: Quota-first fenced intent/session gate; credit proven holds
                 Note right of D: Only complete session gate permits ABORTED or EXPIRED<br/>Other states stay unchanged; cleanup never republishes media
             else Storage unresolved or prefix settlement proof missing
                 A->>D: Retain intent with bounded backoff and last outcome<br/>Do not treat timeout or unknown result as deletion
@@ -852,7 +853,7 @@ sequenceDiagram
     A->>S: List all multipart pages for exact abandoned keys; include late UploadIds
     S-->>A: Exact orphan UploadIds, confirmed absence, or UNKNOWN
     A->>D: Discovery-fenced: confirm abandonment, save exact abort intents<br/>No parent reset; retain while old creates may finish
-    A->>D: Scheduled pending-session recheck, even with no due intents;<br/>apply session gate after discovery progress
+    A->>D: Scheduled session/quota-release recheck, even for terminal parents/no due intents;<br/>session gate; proof-only quota credit under ledger/proof guards
 
     S->>S: Lifecycle rule aborts old incomplete multipart uploads
     Note over S: Final safety net for orphaned<br/>multipart uploads

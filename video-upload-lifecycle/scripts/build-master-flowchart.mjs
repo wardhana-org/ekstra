@@ -79,7 +79,7 @@ const handoffTexts = new Set([
   '202 Media QUEUED', 'Missing or invalid parts', '503 Retry completion request',
   'ACK and routing outcome accepted', 'READY committed',
   'Commit RETRYING, next-attempt time<br/>and retry outbox event atomically',
-  'Recover session and mark UPLOADING', 'Recover UPLOADED, job and outbox',
+  'Recover session and mark UPLOADING', 'Recover UPLOADED, quota S, job/outbox',
   'UPLOADING reopened for repair',
   'Fence expired attempt and create retry transaction', 'Cancellation accepted',
   'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted',
@@ -247,7 +247,7 @@ handoff('H', 'Commit RETRYING, next-attempt time<br/>and retry outbox event atom
 handoff('H', 'READY committed', 'section_J', 'If attached, review current draft');
 handoff('K', 'Recover session and mark UPLOADING', 'section_B', 'Creator continues upload');
 handoff('K', 'UPLOADING reopened for repair', 'section_B', 'Confirmed reopening permits creator repair');
-handoff('K', 'Recover UPLOADED, job and outbox', 'section_F', 'Recovered outbox due');
+handoff('K', 'Recover UPLOADED, quota S, job/outbox', 'section_F', 'Recovered outbox due');
 handoff('L', 'Fence expired attempt and create retry transaction', 'section_F', 'Retry outbox due');
 handoff('D', 'Cancellation accepted', 'section_L', 'Scheduled abort cleanup');
 handoff('D', 'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted', 'section_L', 'If session cleanup remains pending');
@@ -296,7 +296,9 @@ const header = `# Complete master video upload flowchart
 
 MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
 
-Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Findings 2–4 remain open.
+Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Findings 3–4 remain open.
+
+G's quota deferral commits an independent future outbox event; F's existing due-event schedule dispatches it later. It does not claim a processing attempt or increment the count while waiting for quota.
 
 One Mermaid flowchart contains every message, note, branch, loop, optional path, and parallel routine from the original sequence diagram. Actions use sender→receiver prefixes; a single actor prefix denotes a self-message. Notes use bracketed actor codes, including inside ordered nodes. The actor legend gives their full names and separates trusted coordinator W from isolated tools P. A–L are visual groups; H remains within G's concurrent processing attempt through the control-flow edges.
 
@@ -352,7 +354,7 @@ const coverage = `# Master flowchart source coverage
 
 MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
 
-The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending; findings 2–4 are unchanged.
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation/database tests are pending. Findings 3–4 remain open.
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 

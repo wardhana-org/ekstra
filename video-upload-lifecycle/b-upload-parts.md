@@ -20,7 +20,9 @@ flowchart TD
     Parts -->|No| Invalid["400 invalid part request; no URL"]
     Parts -->|Yes| Qualified{"Current MinIO/SDK configuration qualified for exact-size enforcement?"}
     Qualified -->|No or unknown| Disabled["503 upload temporarily unavailable; no URL<br/>Preserve the existing session"]
-    Qualified -->|Yes| URLs["Return short-lived exact-size permissions<br/>partNumber, expectedBytes, url and requiredHeaders"]
+    Qualified -->|Yes| Hold{"Original quota hold remains valid for this reservation?"}
+    Hold -->|No or unknown| Disabled
+    Hold -->|Yes| URLs["Return short-lived exact-size permissions<br/>partNumber, expectedBytes, url and requiredHeaders"]
 ```
 
 ## B2. Upload each part and handle retries
@@ -43,7 +45,7 @@ Repair after a completion mismatch is available only once the [E3/K3 reopening g
 
 ## Enforced part-size contract
 
-This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. It defines no runtime implementation, migration, gateway or new storage service, and it does not solve platform-wide quota accounting, initialization expiry or multipart-abort settlement.
+This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); neither contract implements a runtime service/migration or resolves initialization expiry/multipart-abort settlement.
 
 ### Persist an immutable server-owned size plan
 
@@ -92,6 +94,8 @@ The qualified mechanism must enforce the exact provider/bucket/key, current S3 U
 `expectedBytes` helps the frontend slice the right body; it is not the enforcement boundary. Send an exact-size Blob and let the browser generate its transport length. Do not instruct frontend code to manually set browser-forbidden headers. Qualification must cover actual browser-generated framing/length through the intended endpoint, not just a command-line upload. If that path cannot enforce the bound, direct uploads remain disabled.
 
 Replacement and resume paths call the same B1 rules and retain identical byte allowances. An expired URL is replaced only after rechecking current upload state, authorization, part number and qualification. A size/validation rejection is not automatically an expired permission; classify it using the qualified provider behavior. Do not remint a larger permission or blindly repeat the same invalid body. A corrected part can be retried with the original expected length; a client-reported failure alone does not mark media FAILED or authorize cleanup.
+
+Part permissions spend the original's existing quota hold; URL issuance, renewal and resume never reserve S again. Confirm that the hold remains valid before granting another permission. Missing/uncertain accounting returns safe 503 with no URL; never silently re-create capacity from a replay or release it because a client stopped sending data. Byte enforcement and platform admission are independent requirements.
 
 ### Verify actual storage sizes before completion
 

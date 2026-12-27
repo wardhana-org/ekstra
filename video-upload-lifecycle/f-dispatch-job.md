@@ -4,6 +4,8 @@
 
 **Trigger:** A publishable outbox event is due. The dispatcher runs independently of the browser and processes each due event.
 
+Due processing events include E's initial job, H/L's processing retries and G1's [quota-deferred continuation](a-initialize-upload.md#platform-quota-contract). They use the same dispatcher/queue, stable event/job identities and database due-time checks. Dispatching a quota continuation does not create a processing attempt or charge capacity; G1 performs the guarded allocation/claim when the delivery becomes eligible.
+
 ## F1. Claim and publish
 
 ```mermaid
