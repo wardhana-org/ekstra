@@ -6,7 +6,7 @@
 
 **Goal:** Establish the draft and its required PRIMARY association, reserve one application upload, then create its exact S3 multipart upload. For a new compose operation A0 establishes/reuses the draft; follow A1 → A2 → A3 → A4; A5 handles an uncertain database save. Matching initialization retries skip A0 and enter A1 with the original upload request, including after draft deletion. This is proposed behavior, not an implemented endpoint.
 
-All initialization writes use the [initialization fence](README.md#initialization-ownership-and-history): current attempt ID, version, owner, database-time unexpired lease and reservation deadline, and eligible parent state. A rejected or uncertain write requires a primary reread; it cannot authorize storage mutation or a success response. The [expiry contract](README.md#initialization-reservation-expiry-contract) owns the fixed deadline and D2 retirement path.
+All initialization writes use the [initialization fence](README.md#initialization-ownership-and-history): current attempt ID, version, owner, database-time unexpired lease and reservation deadline, and eligible parent state. A rejected or uncertain write requires a primary reread; it cannot authorize storage mutation or a success response. The [expiry contract](README.md#initialization-reservation-expiry-contract) owns the fixed deadline and D2 retirement path. A's qualification gate covers both B's exact-size enforcement and the [multipart cleanup contract](README.md#multipart-cleanup-completion-contract); unavailable cleanup qualification also blocks new admission/init safely.
 
 ## A0. Create or reuse a video draft
 
@@ -75,7 +75,7 @@ flowchart TD
     Confirm -->|No or unknown| Reread["Reread primary; no storage without confirmed ownership<br/>Return pending if ownership cannot be established"]
     Confirm -->|Yes| Eligible{"Current ownership/state/deadline confirmed?"}
     Eligible -->|No or unknown| Stop["Reread primary; no initialization dispatch<br/>Overdue eligible reservation goes to D2; return current state"]
-    Eligible -->|Yes| Qualified{"Current exact-size configuration still qualified?"}
+    Eligible -->|Yes| Qualified{"Current MinIO size/cleanup configuration still qualified?"}
     Qualified -->|No or unknown| Disabled["503; preserve committed reservation under existing fences<br/>Issue no MinIO initialization call"]
     Qualified -->|Yes| Create["MinIO CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
     Create --> Result{"Storage result?"}
@@ -114,19 +114,21 @@ flowchart TD
     Intent --> Confirm{"Abandonment and intent commit confirmed?"}
     Confirm -->|No or unknown| Preserve["Preserve storage; reread; return 202 pending"]
     Confirm -->|Yes| Abort["Claim cleanup intent and reconfirm abandoned eligibility<br/>Abort exact S3 UploadId; inspect result"]
-    Abort --> Outcome{"Absence confirmed?"}
+    Abort --> Outcome{"Qualified multipart settlement and post-settlement reclamation confirmed?"}
     Outcome -->|Yes| Retry["Finish intent under cleanup lease<br/>Client retries same key; never reset parent"]
-    Outcome -->|No or unknown| Cleanup["Retain intent for L3<br/>Client retries same key; never reset parent"]
+    Outcome -->|No or unknown, even if UploadId absent| Cleanup["Retain intent for L3<br/>Client retries same key; never reset parent"]
     Result -->|Unavailable or unresolved ownership| Preserve
 ```
 
 A plain unlocked read that sees no UploadId is insufficient: the original save could still be committing. Resolve that transaction through serialization on the primary, then perform the guarded abandonment and intent creation together. No storage abort follows an unconfirmed database outcome. Cleanup completion only changes the historical intent, even if a newer attempt has since started.
 
+A5 uses the same full multipart gate as D3/L3, including post-settlement abort/verification when required by the qualified profile. Its no-permission/no-writer shortcut requires conclusive durable coverage, not just absence of a currently visible UploadId. Irreversible abandonment closes part admission for this exact historical attempt and advances its proof revision; it never closes a newer attempt's permissions.
+
 Scheduled recovery of the current attempt is in [K1 and K2](k-upload-reconciliation.md). Discovery and cleanup of already abandoned attempts is in [L3](l-processing-recovery-and-cleanup.md#discover-abandoned-initialization-uploads).
 
 ## Platform quota contract
 
-This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Finding 1 still requires MinIO qualification; finding 3 now has an [expiry contract](README.md#initialization-reservation-expiry-contract), and finding 4's multipart-abort settlement proof remains open.
+This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Findings 1 and 4 still require MinIO qualification against their size/cleanup contracts; finding 3 has an [expiry contract](README.md#initialization-reservation-expiry-contract). Documented controls do not establish runtime behavior.
 
 ### Count stored payloads and persistent reservations
 
@@ -168,7 +170,7 @@ Use quota-first, fenced, idempotent ledger transitions alongside confirmed clean
 
 Unallocated future allowance may be released only after a fenced end to future processing and proof that no attempt owns it. Used targets and assigned writer holds need their operation-specific absence/settlement evidence. Partial release is allowed only for independently proven entries; unresolved entries retain their full necessary holds. READY, FAILED, ABORTED, EXPIRED, a finished cleanup intent or an empty inventory is not sufficient by itself.
 
-Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Multipart settlement is still follow-up finding 4: until that proof is specified/qualified, do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. D2's initialization expiry retires admission and schedules discovery/cleanup; it never silently expires quota. Pending or terminal reservations retain every necessary unresolved hold under the release rules above.
+Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Follow-up finding 4's [multipart proof gate](README.md#multipart-cleanup-completion-contract) is specified but still needs MinIO qualification/runtime validation: do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. D2's initialization expiry retires admission and schedules discovery/cleanup; it never silently expires quota. Pending or terminal reservations retain every necessary unresolved hold under the release rules above.
 
 L3's existing scheduled work also rechecks pending ledger-release candidates independently of unfinished intents or pending session states, so a late proof can release a hold after the parent becomes terminal. Bound work/backoff, preserve necessary history and report prolonged holds. This is reconciliation within existing scheduled work, not another service. Record Q/U/R, quota denials, outstanding-hold age, deferred jobs, drift and unresolved deltas through existing diagnostics/operator review. PostgreSQL/MinIO observations remain outside long-held transactions; apply only confirmed evidence under the final guards.
 

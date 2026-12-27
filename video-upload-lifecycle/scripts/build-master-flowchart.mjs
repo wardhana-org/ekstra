@@ -90,7 +90,9 @@ const escape = value => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').rep
 const port = (id, label) => ({ id, label });
 function node(group, id, label, style = 'action', shape = 'box') {
   const safe = escape(label);
-  const definition = shape === 'diamond' ? `${id}{"${safe}"}` : shape === 'pill' ? `${id}(["${safe}"])` : `${id}["${safe}"]`;
+  // The generated question-mark diamond needs no quoted text; source labels stay quoted.
+  const diamondText = label === '?' ? '?' : `"${safe}"`;
+  const definition = shape === 'diamond' ? `${id}{${diamondText}}` : shape === 'pill' ? `${id}(["${safe}"])` : `${id}["${safe}"]`;
   const classes = { note: 'n', decision: 'd', entry: 'e', control: 'c', parallel: 'p' };
   groups.get(group).push(`${definition}${style === 'action' ? '' : `:::${classes[style]}`}`);
   metadata.set(id, { style, group });
@@ -224,9 +226,9 @@ for (const record of root.children) {
 }
 emitChunk();
 
-const browser = node('RULES', 'browser', 'Creator actions<br/>Start/resume/cancel/complete/poll/publish', 'entry', 'pill');
-const scheduler = node('RULES', 'scheduler', 'Schedules<br/>Dispatch/upload reconciliation/processing recovery', 'entry', 'pill');
-for (const [letter, condition] of [['A', 'New upload'], ['C', 'Interrupted upload selected'], ['D', 'Creator requests cancellation'], ['E', 'Creator submits completion'], ['I', 'Creator views media progress'], ['J', 'Creator requests publication']]) edge(browser, `section_${letter}`, condition, true);
+const browser = node('RULES', 'browser', 'Creator<br/>Start/resume/cancel/complete/poll/publish', 'entry', 'pill');
+const scheduler = node('RULES', 'scheduler', 'Schedules<br/>Dispatch/upload/processing recovery', 'entry', 'pill');
+for (const [letter, condition] of [['A', 'New upload'], ['C', 'Resume selected'], ['D', 'Cancel requested'], ['E', 'Complete requested'], ['I', 'View progress'], ['J', 'Publish requested']]) edge(browser, `section_${letter}`, condition, true);
 // Expiration also has its own scheduled entry; neither D path follows the other.
 edge(scheduler, 'section_D', 'Scheduled expiration', true);
 for (const letter of ['F', 'K', 'L']) edge(scheduler, `section_${letter}`, 'Due work', true);
@@ -236,7 +238,7 @@ function handoff(sectionName, text, destination, label) {
   if (!matches.length) throw new Error(`Handoff source missing: ${sectionName}: ${text}`);
   for (const record of matches) edge(sourceNodes.get(record.line), destination, label, true);
 }
-handoff('A', 'Upload/media IDs, reserved content version, part size/expiry', 'section_B', 'New UPLOADING session');
+handoff('A', 'Upload/media IDs, reserved content version, part size/expiry', 'section_B', 'UPLOADING');
 // Initialization retries reuse the reservation even if its draft was deleted.
 // Target the upload request, bypassing the new-compose draft-creation steps.
 const uploadRequest = records.find(record => record.section === 'A' && record.type === 'message' && record.text === 'POST /platforms/{platformId}/uploads');
@@ -248,16 +250,16 @@ handoff('E', '503 Retry completion request', 'section_E', 'Client retries comple
 handoff('F', 'ACK and routing outcome accepted', 'section_G', 'Broker delivers accepted message');
 handoff('H', 'Commit RETRYING, next-attempt time<br/>and retry outbox event atomically', 'section_F', 'Retry outbox due');
 handoff('H', 'READY committed', 'section_J', 'If attached, review current draft');
-handoff('K', 'Recover session and mark UPLOADING', 'section_B', 'Creator continues upload');
-handoff('K', 'UPLOADING reopened for repair', 'section_B', 'Confirmed reopening permits creator repair');
+handoff('K', 'Recover session and mark UPLOADING', 'section_B', 'Continue upload');
+handoff('K', 'UPLOADING reopened for repair', 'section_B', 'Reopened: repair allowed');
 handoff('K', 'Recover UPLOADED, quota S, job/outbox', 'section_F', 'Recovered outbox due');
 handoff('L', 'Fence expired attempt and create retry transaction', 'section_F', 'Retry outbox due');
 handoff('D', 'Cancellation accepted', 'section_L', 'Scheduled abort cleanup');
-handoff('D', 'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted', 'section_L', 'If session cleanup remains pending');
+handoff('D', 'Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted', 'section_L', 'Cleanup pending');
 const batches = [...emittedControls.values()].find(control => control.record.section === 'B' && control.record.text === 'Each batch of required parts');
-edge(batches.done, 'section_E', 'Parts uploaded; creator completes', true);
+edge(batches.done, 'section_E', 'Parts ready; complete', true);
 const missingParts = [...emittedControls.values()].find(control => control.record.section === 'C' && control.record.text === 'Each missing part');
-edge(missingParts.done, 'section_E', 'Parts uploaded; creator completes', true);
+edge(missingParts.done, 'section_E', 'Parts ready; complete', true);
 
 // Prose surrounding the original diagram remains visible inside the flowchart.
 const prose = lines.flatMap((line, index) => {
@@ -265,9 +267,9 @@ const prose = lines.flatMap((line, index) => {
   if (line.startsWith('- ')) return [{ line: index + 1, text: line.slice(2) }];
   return [];
 });
-node('RULES', 'scope', 'Creator Studio uploads video.<br/>Browser sends parts directly to private MinIO (S3 API).<br/>API: authorization/upload state/jobs/recovery.<br/>Separate entitlement/HLS playback lifecycle.', 'note');
+node('RULES', 'scope', 'Creator Studio video upload.<br/>Browser → private MinIO (S3 API).<br/>API: authorization/upload state/jobs/recovery.<br/>Entitlement/HLS playback: separate lifecycle.', 'note');
 node('RULES', 'actors', [...actors].map(([key, name]) => `${shortActors.get(key)} = ${name}`).join('<br/>'), 'note');
-node('RULES', 'integrity', 'Opaque multipart ETags.<br/>Worker SHA-256: canonical full-object integrity.<br/>ffprobe: media structure.<br/>Lifecycle reaches publication; recovery intended for incomplete states.', 'note');
+node('RULES', 'integrity', 'Opaque ETags.<br/>Worker SHA-256: canonical full-object integrity.<br/>ffprobe: media structure.<br/>Through publication; recovery for incomplete states.', 'note');
 for (const record of prose) {
   const id = `prose${record.line}`;
   node('RULES', id, record.text, 'note');
@@ -286,7 +288,8 @@ for (const [key, definitions] of groups) {
     renderedDefinitions.set(id, result);
     return result;
   });
-  blocks.push(`subgraph process_${key}["${escape(key === 'RULES' ? 'Entry points, shared rules, and deferred configuration' : titles.get(key))}"]`, ...enriched, 'end', '');
+  // Subgraph IDs are presentation-only; source coverage retains every statement.
+  blocks.push(`subgraph g${key}["${escape(key === 'RULES' ? 'Entry points, rules and deferred configuration' : titles.get(key))}"]`, ...enriched, 'end', '');
 }
 const hash = crypto.createHash('sha256').update(source.replace(/\r\n/g, '\n')).digest('hex');
 const report = [...titles.keys()].map(letter => {
@@ -299,7 +302,7 @@ const header = `# Complete master video upload flowchart
 
 MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
 
-Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4's multipart settlement proof remains open. Expiry alone grants no quota credit.
+Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; MinIO qualification and runtime tests are pending. Multipart absence alone cannot finish cleanup or release quota.
 
 G's quota deferral commits an independent future outbox event; F's existing due-event schedule dispatches it later. It does not claim a processing attempt or increment the count while waiting for quota.
 
@@ -357,7 +360,7 @@ const coverage = `# Master flowchart source coverage
 
 MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
 
-The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation/database tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation/database/storage race tests are pending. Finding 4's multipart settlement proof remains open; expiry alone grants no quota credit.
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation/database tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation/database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; MinIO qualification/runtime tests are pending. Absence alone never proves multipart cleanup complete.
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 

@@ -71,14 +71,19 @@ flowchart TD
     Claim["Claim due typed cleanup intents with a cleanup lease"] --> Guard{"Lease and target eligibility confirmed?"}
     Guard -->|No, active target, or unknown| Preserve["Preserve for reconciliation; do not mutate storage"]
     Guard -->|Yes| Operation{"Operation?"}
-    Operation -->|ABORT_MULTIPART| Abort["Abort exact provider, bucket, key and UploadId<br/>Inspect exact multipart upload"]
+    Operation -->|ABORT_MULTIPART| Abort["Early abort exact provider/bucket/key/UploadId; retain outcome<br/>Apply shared multipart settlement/reclamation contract"]
     Operation -->|DELETE_OBJECT| Object["Delete exact positively identified invalid object and version<br/>Inspect exact object or version"]
     Operation -->|DELETE_ATTEMPT_PREFIX| Prefix["Use L2 exact-prefix sweep and full inventory<br/>Include relevant versions and delete markers"]
-    Abort --> Result{"Storage result?"}
-    Object --> Result
+    Abort --> Settled{"Qualified proof: target permission admission closed and all possible writes settled?"}
+    Settled -->|No or unknown| Retry
+    Settled -->|Yes| Reclaim["Qualified post-settlement abort/re-abort and full reclamation verification"]
+    Reclaim --> Reclaimed{"Exact part storage conclusively reclaimed after settlement?"}
+    Reclaimed -->|Yes| Finish
+    Reclaimed -->|No or unknown| Retry
+    Object --> Result{"Storage result?"}
     Prefix --> Result
     Result -->|Confirmed absent| Kind{"Is this a prefix intent?"}
-    Kind -->|No| Finish["Quota-first if credit may apply; recheck exact cleanup/ledger guards<br/>Finish intent and only proven quota credits; resolve unknown commit together"]
+    Kind -->|No| Finish["Quota-first if credit may apply; recheck exact cleanup/ledger and applicable permission/proof guards<br/>Finish intent and only proven quota credits; resolve unknown commit together"]
     Kind -->|Yes| Proof{"Confirmed writer closure, settled writes and post-proof full empty scan?"}
     Proof -->|Yes| Check["Quota first; recheck abandoned/non-active target, ledger and scan evidence<br/>Commit eligible intent/accounting under current cleanup lease/version"]
     Check --> Commit{"Completion commit confirmed?"}
@@ -101,7 +106,9 @@ flowchart TD
 
 Intents include initialization orphans, cancellation, expiration, failed originals, and abandoned processing outputs. Persist intent atomically with the associated state change **before** destructive storage operations. If the database commit response is lost, reread and confirm the intent before acting. Deduplicate by operation and exact target; persist provider, bucket and key/prefix plus UploadId, object version when applicable, or attempt identity.
 
-Every prefix retry uses L2's completion contract; this generic path cannot close a prefix intent merely because it currently appears empty. Missing or conflicting closure/settlement proof retains its durable schedule and history even after all currently visible objects are deleted. Resolve the final database outcome before marking it finished or clearing aggregates. The ABORT_MULTIPART and DELETE_OBJECT eligibility/absence rules remain unchanged.
+Every prefix retry uses L2's completion contract; this generic path cannot close a prefix intent merely because it currently appears empty. Missing or conflicting closure/settlement proof retains its durable schedule and history even after all currently visible objects are deleted. Every ABORT_MULTIPART retry uses the [shared multipart contract](README.md#multipart-cleanup-completion-contract), including initialization orphans: absence alone cannot finish it. DELETE_OBJECT retains its existing exact invalid-object eligibility/absence rules. Resolve the final database outcome before marking any intent finished or clearing aggregates.
+
+Retain unfinished multipart work even after an abort success, empty scan or NoSuchUpload. Close and retain complete permission/writer coverage, obtain qualified settlement proof and then the profile's post-settlement reclamation evidence. Repeated exact aborts may reduce data while proof remains unresolved; they never supply proof by repetition alone. L3 uses bounded work/backoff and operator visibility, not an arbitrary success timeout. It never holds a transaction or lease lock while waiting for URL expiry or a verified drain bound; reclaim ownership and reevaluate when due. Final completion checks the current cleanup lease/version/owner, target, admission/evidence revisions and applicable qualification under the existing lock order. Unknown final commits require primary resolution.
 
 The [session cleanup completion contract](README.md#session-cleanup-completion-contract) governs every aggregate update. Cancellation becomes ABORTED and expiration becomes EXPIRED only after every required session intent is durably finished, retained historical discovery is settled and no unresolved operation can add another cleanup target. Until then keep the accepted pending state and `cleanup_pending=true`, even after the canonical multipart upload is gone. Other lifecycle states are preserved while their own cleanup summary reflects the full aggregate: invalid media remains FAILED and active/newer attempts are never reset. Unknown results/timeouts do not prove deletion. This addresses earlier review concern 4 and original finding 7; original finding 4 additionally requires the writer-settlement gate above.
 
@@ -126,7 +133,7 @@ flowchart TD
     Resolve -->|Newer conflicting state or unresolved| Hold
 ```
 
-Partial credit requires independently proven entries. A finished intent or ABORTED/EXPIRED/FAILED/READY alone cannot release a writer hold or retained version. In particular, the multipart settlement proof remains follow-up finding 4: do not turn an abort/NoSuchUpload observation into quota credit. D2's initialization expiry closes admission but leaves unresolved holds charged under the [expiry contract](README.md#initialization-reservation-expiry-contract). Preserve the ledger, target history and proof provenance until safely accounted; no retry cap or operator-review flag creates free capacity. This pass adds no new service, queue or public status.
+Partial credit requires independently proven entries. A finished intent or ABORTED/EXPIRED/FAILED/READY alone cannot release a writer hold or retained version. Follow-up finding 4's multipart proof gate is now specified, with MinIO qualification pending: do not turn an abort/NoSuchUpload observation into quota credit without its settlement/reclamation evidence and ledger guards. D2's initialization expiry closes admission but leaves unresolved holds charged under the [expiry contract](README.md#initialization-reservation-expiry-contract). Preserve the ledger, target history and proof provenance until safely accounted; no retry cap or operator-review flag creates free capacity. This pass adds no new service, queue or public status.
 
 Keep original/generated objects and retained versions charged until their appropriate evidence is conclusive. A storage copy reused by two drafts has one charge; draft removal is not physical deletion. Record account balances, denials, deferred processing, hold ages, drift and unresolved transitions through existing diagnostics/L4 operator reporting. PostgreSQL acceptance and MinIO evidence tests remain future implementation requirements.
 

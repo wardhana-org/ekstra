@@ -23,7 +23,7 @@ sequenceDiagram
     Note over A,D: Completion writes require owner/version, DB-time unexpired lease and eligible state<br/>Reclaim only expired leases; fencing cannot cancel issued storage requests
     Note over A,D: Immutable manifest generation: ordered parts/ETags/checksums, admitted S/P and metadata,<br/>provider/bucket/key/UploadId; reclaim advances ownership version only<br/>Call history covers every issuer/version and SDK send; repair closes admission<br/>Reopen needs closed issuers, non-successful settled calls and fresh absent object/live multipart<br/>Unknown stays COMPLETING; retain old generations and proof
     Note over A,S: Cleanup intents are durable and deduplicated by operation and exact target<br/>ABORT_MULTIPART uses provider, bucket, key and UploadId<br/>DELETE_OBJECT uses provider, bucket, key and object version when applicable<br/>DELETE_ATTEMPT_PREFIX uses provider, bucket, prefix and attempt identity
-    Note over A,D: Persist cleanup intent atomically with the associated state change before deletion or abort<br/>If commit outcome is unknown, reread the intent before storage mutation<br/>Lease cleanup work and retain unresolved targets with backoff until confirmed absent<br/>Quota: platform-first ledger/state; capture S/outputs; proof-only release
+    Note over A,D: Persist intent with state before deletion/abort; unknown commit: primary resolve first<br/>Multipart finish needs closed permissions, qualified settled writes and post-settlement reclamation<br/>Keep missing proof pending even on NoSuchUpload; no timeout/empty-scan shortcut<br/>Quota: platform-first ledger/state; capture S/outputs; proof-only release
     Note over A,D: Parent: init ID/version/owner/lease; fixed expires_at<br/>History: immutable ID/provider/bucket/key; observed UploadIds
     Note over A,D: Init fence: current ID/version/owner/state; DB-time lease and expires_at valid<br/>Retry atomically abandons old ID, switches new ID/key and advances ownership<br/>Irreversible abandonment; never extend expires_at
     Note over A,S: Selection is not ownership; no transaction spans storage calls<br/>History cannot promote/reset parent<br/>Init abort needs durable abandonment and exact-target intent
@@ -109,12 +109,12 @@ sequenceDiagram
                         else UploadId absent; init fence permits abandonment
                             D-->>A: Attempt has no UploadId
                             A->>D: Atomically abandon under init fence, set parent retryable,<br/>persist exact ABORT_MULTIPART intent
-                            A->>S: Abort this exact UploadId
+                            A->>S: Exact abort and qualified multipart cleanup gate
 
-                            alt Abort is definitively confirmed
-                                S-->>A: Multipart upload absent
+                            alt Qualified multipart settlement/reclamation confirmed
+                                S-->>A: Post-settlement exact storage reclaimed
                                 A->>D: Finish confirmed cleanup intent; never reset parent
-                            else Abort outcome is unknown
+                            else Abort or multipart proof unresolved
                                 S-->>A: Cleanup unresolved
                                 A->>D: Retain historical cleanup pending; never reset parent
                             end
@@ -150,6 +150,7 @@ sequenceDiagram
             A-->>C: Current state or 503; no part URL
         else Session active
             A->>A: Validate part range; derive exact bytes
+            A->>D: Before URL reply: commit exact permission scope/absolute expiry and proof revision<br/>Guard open admission; unknown commit: no URL
             A-->>C: Size-bound URLs/expectedBytes/headers; expiry capped at reservation deadline; invalid range: 400
 
             loop Each part, possibly in parallel
@@ -224,24 +225,24 @@ sequenceDiagram
     opt Creator requests cancellation
         C->>A: DELETE /uploads/{uploadId}
         A->>A: Authenticate creator
-        A->>D: Guarded transition to CANCEL_PENDING
+        A->>D: CANCEL_PENDING; close part admission and advance proof revision
         Note right of D: Set cleanup_pending = true<br/>Persist ABORT_MULTIPART intent in the same transaction
 
         alt Transition accepted
             D-->>A: Session reserved for cancellation
             A->>S: Abort exact UploadId under confirmed cleanup claim
             S-->>A: Abort response
-            A->>S: Inspect exact multipart UploadId
+            A->>S: If settled: qualified exact re-abort/reclamation verification
 
-            alt CONFIRMED_NOT_FOUND
-                S-->>A: Multipart upload definitively absent
+            alt Qualified multipart settlement/reclamation confirmed
+                S-->>A: Post-settlement exact storage reclaimed
                 A->>D: Quota-first intent/session gate for ABORTED; proof-only credit
                 A-->>C: Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted
             else VERIFIED_EXISTS
                 S-->>A: Multipart upload still exists
                 A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
                 A-->>C: Cancellation accepted
-            else UNKNOWN
+            else UNKNOWN or multipart proof incomplete
                 S-->>A: Storage result is inconclusive
                 Note over A,S: Do not infer absence or delete<br/>from an unknown result
                 A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
@@ -263,7 +264,7 @@ sequenceDiagram
         D-->>A: Expiration candidates
 
         loop Each expiration candidate
-            A->>D: Recheck current ID/version, eligible state and DB-time deadline;<br/>EXPIRE_PENDING, invalidate init owner, cleanup_pending=true
+            A->>D: Recheck ID/version/state/deadline; EXPIRE_PENDING, invalidate init owner,<br/>close part admission, advance proof revision, cleanup_pending=true
             Note right of D: Abandon current init only; retain history/unresolved creates<br/>Known IDs: exact abort intents; unknown: discovery<br/>Active lease never extends deadline; exclude COMPLETING; no automatic quota release
 
             alt Transition accepted
@@ -662,11 +663,11 @@ sequenceDiagram
                     A->>D: Claim exact orphan cleanup intent and reconfirm abandoned eligibility
                     A->>S: Abort exact orphaned UploadId
                     S-->>A: Abort response
-                    A->>S: Inspect that exact UploadId
+                    A->>S: If settled: qualified exact re-abort/reclamation verification
                     S-->>A: CONFIRMED_NOT_FOUND,<br/>VERIFIED_EXISTS, or UNKNOWN
                 end
 
-                A->>D: Finish/retain intents under cleanup lease; never reset parent
+                A->>D: Finish only multipart proof; else retain under cleanup lease; never reset parent
                 else Guard rejected or database outcome unknown
                     A->>A: No abort; reread claim, identity and intent
                 end
@@ -818,7 +819,7 @@ sequenceDiagram
         else Cleanup target eligible
             alt Operation is ABORT_MULTIPART
                 A->>S: Abort exact provider, bucket, key and UploadId
-                A->>S: Inspect that exact multipart UploadId
+                A->>S: If settled: qualified exact re-abort/reclamation verification
             else Operation is DELETE_OBJECT
                 A->>S: Delete exact positively identified invalid object and version
                 A->>S: Inspect that exact object or version
@@ -827,7 +828,7 @@ sequenceDiagram
                 A->>S: Full prefix scan; require prior writer-settlement proof to finish
             end
             S-->>A: CONFIRMED_NOT_FOUND, VERIFIED_EXISTS, or UNKNOWN
-            alt CONFIRMED_NOT_FOUND and prefix post-settlement scan proven when applicable
+            alt Absence and applicable multipart/prefix settlement proof confirmed
                 A->>D: Quota-first fenced intent/session gate; credit proven holds
                 Note right of D: Only complete session gate permits ABORTED or EXPIRED<br/>Other states stay unchanged; cleanup never republishes media
             else Storage unresolved or prefix settlement proof missing

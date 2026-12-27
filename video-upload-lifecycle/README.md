@@ -2,7 +2,7 @@
 
 Start with the overview below. For every source action, response, note, decision, loop, and parallel routine in one Mermaid flowchart, open the [complete master flowchart](MASTER_FLOWCHART.md). Its [coverage report](MASTER_FLOWCHART_COVERAGE.md) checks the conversion against the [original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md).
 
-The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and all eight original audit findings are addressed at the specification level, including draft creation and media association before publication. Four [follow-up findings remain open](#open-follow-up-audit). The upload pipeline remains unimplemented; these resolutions still require implementation and runtime validation.
+The overview groups A–L into the main upload path and independent background processes. Solid arrows show the main path; dotted arrows show optional paths, retries, observation, and recovery. The original sequence diagram and focused process pages remain available. The four earlier review resolutions and all eight original audit findings are addressed at the specification level, including draft creation and media association before publication. The [four follow-up findings](#open-follow-up-audit) now have documented control requirements; implementation, provider qualification and acceptance tests remain pending. The upload pipeline remains unimplemented.
 
 ## Intended storage provider
 
@@ -16,7 +16,7 @@ The [platform quota contract](a-initialize-upload.md#platform-quota-contract) sp
 
 Per-platform allowances, finite output/write-footprint budgets and quota-deferral/reconciliation backoff must be configured before quota admission is enabled. This introduces no quota-management API or chosen production limits.
 
-The [initialization reservation expiry contract](#initialization-reservation-expiry-contract) specifies follow-up finding 3's fixed deadline, fenced retirement and late-upload discovery. Implementation and database/storage race tests remain pending. Follow-up finding 4's multipart settlement proof remains open; expiry alone grants no quota credit.
+The [initialization reservation expiry contract](#initialization-reservation-expiry-contract) specifies follow-up finding 3's fixed deadline, fenced retirement and late-upload discovery. Implementation and database/storage race tests remain pending. The [multipart cleanup completion contract](#multipart-cleanup-completion-contract) specifies finding 4's permission closure, write settlement and storage-verification gate. MinIO qualification and runtime tests remain pending; expiry alone grants no quota credit.
 
 ## Lifecycle overview
 
@@ -193,7 +193,8 @@ This is the logical persistence contract for A, K1/K2 and initialization cleanup
 | Parent upload session | Current initialization attempt ID, monotonic initialization version, owner, lease expiry and lifecycle state; fixed reservation `expires_at` set on first admission. The idempotency key and request hash identify one reservation. |
 | Initialization attempt | Immutable attempt ID, parent ID, provider, bucket and attempt-specific object key; canonical UploadId when durably saved; exact late observations; irreversible abandonment marker, create admission/issuer and SDK-send history, and unresolved-create/discovery status. Retain history when a retry starts. |
 | Historical discovery | Attempt identity, discovery version, owner, expiry, next check and outcome. Its lease is independent of the parent's initialization lease. |
-| Cleanup intent | Operation, exact storage target, historical attempt identity, cleanup version, owner, expiry and retry outcome. Deduplicate exact targets; claiming an intent does not grant authority over the parent. |
+| Part permission/proof coverage | Exact attempt/storage identity, open/closed admission, monotonic permission/proof revision, complete potentially issued authorization bounds and covered writer/qualification history; see the multipart contract below. |
+| Cleanup intent | Operation, exact storage target, historical attempt identity, cleanup version, owner, expiry and retry outcome; applicable permission/evidence revisions and qualification references. Deduplicate exact targets; claiming an intent does not grant authority over the parent. |
 
 An **initialization fence** requires the expected current attempt ID, initialization version, owner, an unexpired lease checked using database time, an unexpired reservation deadline, and parent state `INITIALIZING` or `INITIALIZING_RETRYABLE`. Check these conditions in the same transaction as each initialization state change, identity save, retry marker, lease renewal/release, or promotion to `UPLOADING`. Saving the canonical UploadId and promotion are atomic. A zero-row update is a lost claim, never permission to retry an unguarded update. Entering cancellation/expiration pending or a terminal state invalidates further initialization writes; late history observations remain allowed.
 
@@ -248,7 +249,7 @@ Known IDs use D3/L3; no-ID attempts use L3's independently leased historical dis
 
 Only the existing full session cleanup aggregate permits EXPIRE_PENDING → EXPIRED and clearing `cleanup_pending`: all required intents finished, discovery conclusively settled and no unresolved operation able to introduce another target. Uncertainty can keep the session pending indefinitely, with bounded work/backoff and operator visibility. Expiration prevents continued initialization admission; it does not promise that uncertain storage or quota is immediately reclaimable. Preserve late-observation identity/history through cleanup; any unexpected late target records new cleanup/review work without reopening initialization or silently deleting evidence.
 
-Quota release follows the [quota contract](a-initialize-upload.md#platform-quota-contract), independently of the public state. Proven unallocated future output allowance may be released after future processing is fenced closed and no attempt owns it. The original hold remains until all potential creates/writes are closed and exact targets are conclusively absent or never written. An empty listing, expiry timestamp, terminal state or finished abort alone grants no credit. Follow-up finding 4's MinIO-specific in-flight part settlement proof remains open; retain affected holds and L3 quota reconciliation. Do not detach/delete the draft, remove retained media or restore a prior PRIMARY as an expiry side effect.
+Quota release follows the [quota contract](a-initialize-upload.md#platform-quota-contract), independently of the public state. Proven unallocated future output allowance may be released after future processing is fenced closed and no attempt owns it. The original hold remains until all potential creates/writes are closed and exact targets are conclusively absent or never written. An empty listing, expiry timestamp, terminal state or finished abort alone grants no credit. Follow-up finding 4's [multipart completion gate](#multipart-cleanup-completion-contract) now specifies the required evidence, but its MinIO qualification remains pending; retain affected holds and L3 quota reconciliation while uncertain. Do not detach/delete the draft, remove retained media or restore a prior PRIMARY as an expiry side effect.
 
 ### Required initialization-expiry scenarios
 
@@ -269,6 +270,65 @@ These are future database/storage integration and race tests, not documentation-
 | Matching idempotency key is replayed after expiry or the draft was deleted | Return the original current outcome, never extend/revive/recharge that reservation, recreate a draft or restore an association. |
 | Cleanup/discovery is unresolved, repeated or eventually conclusively settled | Keep EXPIRE_PENDING while uncertain; final aggregate transitions once to EXPIRED. Release only independently proven ledger entries once. |
 
+## Multipart cleanup completion contract
+
+This specifies follow-up finding **4** for every ABORT_MULTIPART intent in A5, D3, K2 and L3, including initialization orphans and late UploadIds. It preserves direct browser uploads, existing pending/terminal statuses and existing scheduled cleanup. It adds no runtime implementation, migration, upload proxy or service. **Settlement contract specified; MinIO qualification and database/storage acceptance tests pending.**
+
+### Retain every permission before it can leave the API
+
+For each exact provider/bucket/key/UploadId and initialization attempt, retain durable part-permission admission state, a monotonic permission/proof revision, all potentially issued permissions' effective expiry bounds, and the qualification profile/configuration identity. A durable maximum expiry is sufficient only when its coverage of every issuance and writer is established. Retain unknown outcomes and relevant server/SDK writers too; the browser's progress, abort notification or upload-request count is not a complete server-side write history. These are logical persistence requirements, not mandated table names.
+
+B1 must serialize permission admission with cancellation, expiration, abandonment and cleanup on the owning parent, then the exact attempt/permission records. Require the current exact UploadId, unexpired UPLOADING, current qualification and valid byte/quota plan. Bind part numbers, constraints and absolute expiry; persist the issuance coverage/revision **before** any URL can be returned. An unknown commit returns no permission until primary resolution. A committed response that is lost is still potentially issued. Renewal, resume and repair use this same operation; they cannot bypass or shorten the recorded maximum.
+
+A paused API execution must never generate a later expiry from a fresh TTL after recording an earlier bound. Any later signing/response uses the recorded immutable scope and deadline; it cannot extend admission after closure. A URL prepared privately before commit is not returned until that exact admission is confirmed. No browser receives broad credentials or another untracked way to write parts. If another trusted writer can use this UploadId, its admission and every possible SDK retry must also be covered. Missing/incomplete permission or writer history is uncertainty, never proof that no permission escaped.
+
+The guarded cancellation/expiration transaction closes new part-permission admission for its target; irreversible initialization abandonment closes it for that historical attempt only. Advance the proof revision and persist the exact abort intent with that closure. Historical cleanup must not close the newer active attempt's admission. Closure prevents new permissions; it does not revoke existing URLs or stop already admitted requests.
+
+### Qualify an actual MinIO settlement mechanism
+
+Before new upload admission, storage initialization or part-permission issuance, require retained qualification evidence for both exact-size enforcement and this cleanup contract on the selected MinIO distribution/server version, SDK and browser-facing endpoint/proxy configuration. Unsupported, missing, changed or unknown qualification returns safe 503 with no new upload reservation, initialization or part permission. Preserve existing identities, holds and recovery/cleanup. No alternate transfer architecture or guessed production duration is selected here.
+
+Retain profiles covering earlier permissions and in-flight traffic during rollout. A new profile's stronger cutoff/drain assumptions cannot be applied retroactively to older requests without verified compatibility across their original admission path and current cleanup deployment. Missing compatibility keeps the relevant proof unresolved; changing configuration cannot erase prior authorizations or holds.
+
+The profile must establish a concrete way to prove both **no further part data can be committed for this exact UploadId** and **all its part storage has been reclaimed**. Accept a documented and tested provider operation that conclusively fences/drains existing and future writes and confirms reclamation, or a qualified sequence combining all of the following:
+
+1. New permission/writer admission is durably closed; every potentially issued authorization has become unusable for starting another write, or an authoritative provider fence blocks it. Cover credentials, URL replay/parallel reuse and all server/SDK writers. The profile defines effective expiry and clock-skew handling.
+2. All requests admitted before that cutoff are conclusively settled. A storage-enforced upper bound can be used only if verified to cover queued requests, stalled/slow bodies, retries, processing and durable side effects across the actual deployment; calculate its deadline conservatively from the latest possible admission. An API/browser timeout, connection close, elapsed lease or ordinary proxy timeout alone is not such a guarantee.
+3. After settlement, run the qualified exact-target abort/re-abort and verification sequence. Read every required ListParts page and any provider-required reclamation evidence. The profile must explain how hidden/incomplete part data is covered and what an absent UploadId means. An empty listing or NoSuchUpload before settlement is not final proof; repeat verification after settlement. Unknown/inconsistent observations remain unresolved.
+
+Repeated empty scans, a quiet period or a configured incomplete-upload lifecycle rule alone never establish these guarantees. If the selected MinIO path cannot provide qualified evidence, keep new admission disabled and existing cleanup pending; do not invent a time limit that makes it safe. A verified no-permission/no-writer history can eliminate the part-writer uncertainty for an initialization orphan, but it still needs qualified abort/reclamation evidence. Missing history cannot take that shortcut.
+
+[AWS's abort documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html) describes in-flight part uploads potentially succeeding after abort and repeated cleanup being necessary. This motivates the qualification requirement; it is not evidence of the chosen MinIO release's behavior or a universal drain-time formula.
+
+### Use the same durable gate in D3 and L3
+
+After a confirmed exact intent and current cleanup lease/eligibility check, an early abort may reduce storage while permission/writer settlement remains unresolved. Record its outcome, but do not finish the intent. D3 can return the accepted pending result and leave bounded work to L3; never wait out a permission lifetime or hold a database transaction open across storage calls. L3 revisits the unfinished intent even after the canonical multipart upload is absent, retaining the issuance/history/proof state, due time, bounded backoff and operator visibility. Repeated aborts remain exact-target operations under a current cleanup claim.
+
+Persist the evidence's exact target, closed-admission revision, covered permissions/writers, qualification identity, cutoff/settlement proof and post-settlement abort/verification outcomes with an evidence revision. The final transaction rechecks the current cleanup identity/version/owner and DB-time lease, immutable target and eligibility, unchanged admission/evidence revisions and applicable qualified proof. If quota may change, acquire platform quota before parent/intent/ledger records; otherwise use parent-first serialization. Evidence or configuration changes require reevaluation, not a stale proof accepted by an old cleaner. No storage call runs under those locks.
+
+Only confirmed settlement **and** post-settlement reclamation proof finish ABORT_MULTIPART. Then apply the full session aggregate; CANCEL_PENDING/EXPIRE_PENDING stays pending while any required intent or discovery remains unresolved. Quota credit is a separate idempotent ledger decision from the same eligible proof; include any other retained/uncertain footprint before releasing its hold. Resolve unknown intent/session/accounting commits together on the primary before reporting completion or repeating deltas. A lost lease or changed proof never authorizes an unguarded finish.
+
+Do not treat NoSuchUpload as authority to delete a completed original, another UploadId or an active/referenced object. Initialization discovery still accounts for other late create results independently. Completed-original deletion and abandoned processing-prefix cleanup keep their own target/proof contracts. Preserve necessary history until every related cleanup/accounting obligation is resolved; terminal status, retry exhaustion and operator review supply no missing proof.
+
+### Required multipart cleanup acceptance scenarios
+
+These require isolated PostgreSQL and the actual selected MinIO/SDK/endpoint configuration, with controlled request pauses and faults. Documentation checks do not execute them or establish qualification.
+
+| Scenario | Required outcome |
+| --- | --- |
+| Cancel/expire while parallel part PUTs are stalled before, during or after body transfer | No premature intent/session completion or quota credit; qualified settlement and subsequent reclamation cover every admitted request. |
+| Abort returns success or NoSuchUpload while a prior request remains unresolved | Retain the unfinished intent and schedule L3 despite apparent absence; re-abort/verify after settlement as required by the qualified profile. |
+| A still-valid URL is replayed or used concurrently after cancellation | The issued authorization remains covered; admission closure alone never proves settlement. |
+| URL renewal/resume races with cancellation, expiry or historical abandonment | Parent/target serialization either records the permission before closure or denies it; cleanup sees its correct maximum expiry/revision, without closing a newer target. |
+| Permission admission commits but response is lost; API pauses before signing/returning | Treat it as potentially issued; delayed execution cannot sign a fresh later expiry or escape the recorded scope. |
+| There is an unknown issuance commit, missing writer history or untracked broad authorization | No speculative no-writer proof; preserve target/hold and block unqualified issuance until coverage is established. |
+| A configured timeout elapses but a queued/stalled request or SDK retry can still commit | Reject that timeout as settlement evidence; keep cleanup pending. |
+| Part verification is empty before settlement, paginated, partial, unavailable or inconsistent | Empty early/partial evidence cannot finish; require the profile's complete post-settlement verification and reclamation guarantee. |
+| Initialization orphan has conclusively never had part permissions/writers | Use the qualified no-writer path for that exact ID; retain separate unresolved-create discovery and reclaim only its proven footprint. |
+| Lease/proof/configuration changes during inspection, or cleaners compete | Stale completion fails; another owner reevaluates retained evidence and only the current fenced decision can finish once. |
+| Intent/session/ledger commit rolls back or its response is lost | Primary resolution preserves one durable result; no premature success, lost work or duplicate quota credit. |
+| Qualification is absent or server/SDK/proxy configuration changes | Block new admission/init/permissions safely; existing unresolved cleanup remains scheduled and charged without speculative deletion. |
+
 ## Session cleanup completion contract
 
 This contract addresses original finding **7** across D and L3. It defines logical persistence and completion rules for the proposed pipeline; it adds no running cleanup job, migration, public field, endpoint or status. The accepted cancellation/expiration target remains immutable while cleanup runs.
@@ -281,7 +341,7 @@ Cleanup intents and retained initialization/discovery history must retain their 
 
 ### Use one guarded completion rule
 
-Both the synchronous D path and L3 use the same session-completion operation. A session is complete only when **every required exact-target intent is durably finished, every relevant historical discovery is conclusively settled, and no unresolved operation can introduce another cleanup target**. Intent completion still requires its operation-specific eligibility and absence evidence, including the post-settlement inventory proof for a prefix. Uncertain evidence makes the aggregate incomplete.
+Both the synchronous D path and L3 use the same session-completion operation. A session is complete only when **every required exact-target intent is durably finished, every relevant historical discovery is conclusively settled, and no unresolved operation can introduce another cleanup target**. Intent completion still requires its operation-specific eligibility and absence evidence, including the [multipart settlement/reclamation gate](#multipart-cleanup-completion-contract) and the post-settlement inventory proof for a prefix. Uncertain evidence makes the aggregate incomplete.
 
 Serialize child intent creation/completion, relevant discovery/late-observation updates and the final session check on the owning session before child rows. When a transaction might also change quota, take the platform quota lock first, then the session and children; never upgrade to quota after holding those locks. Transactions with no quota change retain their parent-first order. Check child identity/version/owner, database-time unexpired lease and operation-specific evidence where applicable. Historical discovery keeps its independent fence; these serialization locks grant no initialization or cleanup ownership. Never hold these transactions across storage calls.
 
@@ -301,8 +361,8 @@ These are future runtime acceptance requirements. Documentation checks do not ex
 
 | Scenario | Required outcome |
 | --- | --- |
-| Current abort is the only required cleanup; absence and commit confirmed | Finish its exact intent, reach ABORTED or EXPIRED through the guarded aggregate check, and clear the flag atomically with that terminal update. |
-| Current multipart is absent but another session intent is unfinished or UNKNOWN | Finish only the confirmed intent; retain CANCEL_PENDING/EXPIRE_PENDING and `cleanup_pending=true`. |
+| Current abort is the only required cleanup; settlement/reclamation proof and commit confirmed | Finish its exact intent, reach ABORTED or EXPIRED through the guarded aggregate check, and clear the flag atomically with that terminal update. |
+| Current multipart is absent but its write-settlement proof or another session intent is unfinished/UNKNOWN | Finish only independently proven intents; retain CANCEL_PENDING/EXPIRE_PENDING and `cleanup_pending=true`. |
 | All known intents finished but an abandoned initialization create/discovery is unresolved | Keep the aggregate pending; retain discovery and incorporate any late UploadId as exact cleanup work. |
 | Discovery finally settles with no unfinished/due intent | L3's independent pending-session check commits the terminal outcome; no synthetic intent or extra abort is needed. |
 | Intent creation or late discovery races with finalization | Parent serialization orders the transactions; unresolved discovery or newly required work prevents an incomplete session from becoming terminal. |
@@ -661,8 +721,8 @@ These are separate from the eight original findings documented above. Selecting 
 
 1. **[P1] Enforced part byte limits — control specified; MinIO qualification pending:** the [shared contract](b-upload-parts.md#enforced-part-size-contract) defines exact full/final sizes and fail-closed admission/URL issuance. It remains open until real MinIO/SDK qualification proves the selected enforcement mechanism; no version or unverified header mechanism is selected here.
 2. **[P2] Atomic platform quota — atomic quota contract specified; implementation and database acceptance tests pending:** the [shared contract](a-initialize-upload.md#platform-quota-contract) defines quota-first S+O reservation, idempotent accounting transfers, deferred processing and proof-based release across original/generated/retained data. Numeric limits and runtime tests remain pending; initialization expiry and missing multipart-settlement proof never grant quota credit.
-3. **[P2] Initialization expiry — contract specified; implementation and database/storage race tests pending:** the [shared expiry contract](#initialization-reservation-expiry-contract) defines a fixed reservation deadline, fenced EXPIRE_PENDING retirement of initialization states, retained late UploadId discovery and proof-based cleanup/quota release. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid). Finding 4's settlement proof remains open.
-4. **[P2] Multipart abort settlement:** define and verify MinIO-specific completion proof for in-flight part uploads; retain cleanup reconciliation while uncertain. See [D3](d-cancel-or-expire.md#d3-abort-and-verify-the-multipart-upload). AWS abort semantics motivate the review but do not establish the selected MinIO release's guarantees.
+3. **[P2] Initialization expiry — contract specified; implementation and database/storage race tests pending:** the [shared expiry contract](#initialization-reservation-expiry-contract) defines a fixed reservation deadline, fenced EXPIRE_PENDING retirement of initialization states, retained late UploadId discovery and proof-based cleanup/quota release. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid). Finding 4's settlement contract now applies; MinIO qualification remains pending.
+4. **[P2] Multipart abort settlement — contract specified; MinIO qualification and runtime tests pending:** the [shared contract](#multipart-cleanup-completion-contract) defines durable permission coverage/closure, qualified write settlement and post-settlement reclamation before exact intent/session completion or corresponding quota credit. D3/L3 retain pending work while uncertain. AWS abort semantics motivate the requirement but do not establish the selected MinIO release's guarantees; direct-upload admission requires qualification.
 
 ## Review concerns and resolutions
 

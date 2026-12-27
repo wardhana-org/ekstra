@@ -18,14 +18,17 @@ flowchart TD
     State -->|Unexpired and UPLOADING| Validate["Validate requested part numbers<br/>Derive exact bytes from the immutable server plan"]
     Validate --> Parts{"Valid part request?"}
     Parts -->|No| Invalid["400 invalid part request; no URL"]
-    Parts -->|Yes| Qualified{"Current MinIO/SDK configuration qualified for exact-size enforcement?"}
+    Parts -->|Yes| Qualified{"Current MinIO/SDK/endpoint qualified for exact-size enforcement and multipart cleanup?"}
     Qualified -->|No or unknown| Disabled["503 upload temporarily unavailable; no URL<br/>Preserve the existing session"]
     Qualified -->|Yes| Hold{"Original quota hold remains valid for this reservation?"}
     Hold -->|No or unknown| Disabled
-    Hold -->|Yes| URLs["Recheck unexpired UPLOADING; return short-lived exact-size permissions<br/>Expiry no later than fixed reservation deadline<br/>partNumber, expectedBytes, url and requiredHeaders"]
+    Hold -->|Yes| Admit["Under parent/target lock, recheck unexpired UPLOADING and open part admission<br/>Bind exact scope/absolute expiry; durably record potential issuance and advance permission/proof revision"]
+    Admit --> Commit{"Admission commit confirmed?"}
+    Commit -->|Yes| URLs["Return only recorded short-lived exact-size permissions<br/>Expiry no later than fixed reservation deadline<br/>partNumber, expectedBytes, url and requiredHeaders"]
+    Commit -->|No or unknown| Resolve["Primary resolution; no URL before confirmed exact admission<br/>Preserve potentially committed permissions in cleanup coverage"]
 ```
 
-Serialize the permission-admission check with D2 on the parent and use current database time. Preserve the fixed reservation deadline; if the qualified signing path cannot issue a usable permission expiring no later than it, issue no URL. Previously admitted permissions/in-flight requests can still outlive a later state change and retain their settlement/quota obligations.
+Serialize permission admission with cancellation, D2 and historical abandonment on the parent/target and use current database time. Follow the [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract): record complete issuance coverage, effective maximum expiry and revision before any URL escapes; lost responses remain potentially issued. Renewal/resume/repair use the same operation. A paused issuer cannot sign a fresh later TTL after closure; every response must retain its committed absolute scope/expiry. Preserve the fixed reservation deadline; if the qualified signing path cannot issue a usable permission expiring no later than it, issue no URL. Previously admitted permissions/in-flight requests can still outlive a later state change and retain their settlement/quota obligations.
 
 ## B2. Upload each part and handle retries
 
@@ -47,7 +50,7 @@ Repair after a completion mismatch is available only once the [E3/K3 reopening g
 
 ## Enforced part-size contract
 
-This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); initialization expiry follows the [fixed-deadline contract](README.md#initialization-reservation-expiry-contract). These specifications add no runtime service/migration; multipart-abort settlement remains open.
+This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); initialization expiry follows the [fixed-deadline contract](README.md#initialization-reservation-expiry-contract). Follow-up finding 4's [multipart cleanup contract](README.md#multipart-cleanup-completion-contract) is also specified, with MinIO qualification/runtime tests pending. These specifications add no runtime service/migration.
 
 ### Persist an immutable server-owned size plan
 
@@ -72,7 +75,7 @@ The API derives these values from the reservation; a part request supplies numbe
 
 ### Require proven enforcement before enabling uploads
 
-Qualify the chosen MinIO distribution/server version, SDK version and browser-facing endpoint configuration. Retain the actual enforcement mechanism, required request constraints, supported body encodings, relevant proxy/CORS behavior and test evidence. Check that the running configuration matches this evidence at startup/reconfiguration and before new admission, storage initialization and URL issuance; reconfiguration cannot silently retain a qualified status for a different upload path. These checks use retained qualification evidence, not a full test run for every URL.
+Qualify the chosen MinIO distribution/server version, SDK version and browser-facing endpoint configuration. Retain the actual enforcement mechanism, required request constraints, supported body encodings, relevant proxy/CORS behavior and test evidence, plus the multipart contract's settlement/reclamation qualification. Check that the running configuration matches this evidence at startup/reconfiguration and before new admission, storage initialization and URL issuance; reconfiguration cannot silently retain a qualified status for a different upload path. These checks use retained qualification evidence, not a full test run for every URL.
 
 Expose only a qualified configuration for direct uploads; a rollout must preserve enforcement for still-valid issued permissions. Stopping new URL issuance does not revoke old URLs or settle already-issued requests. Existing recovery/cleanup rules continue to govern that uncertainty; qualification loss alone authorizes no deletion or quota release.
 

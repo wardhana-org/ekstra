@@ -45,10 +45,10 @@ flowchart TD
     Intent --> Confirm{"Abandonment and intents commit confirmed?"}
     Confirm -->|No or unknown| Stop["No abort; reread claim, identity and intent"]
     Confirm -->|Yes| Abort["For each intent: claim cleanup lease, confirm abandonment<br/>Abort and inspect exact UploadId"]
-    Abort --> Record["Finish intent only after confirmed absence<br/>Retain unresolved intents for L3 under cleanup lease<br/>Never reset parent after cleanup"]
+    Abort --> Record["Finish only after qualified multipart settlement and post-settlement reclamation proof<br/>Retain unresolved intents for L3 under cleanup lease, even if UploadId absent<br/>Never reset parent after cleanup"]
 ```
 
-Never choose an UploadId and associate it using the object key alone. A late initializer observation must not overwrite a canonical identity; the transaction must serialize with identity saves and recheck absence before abandonment. Durable cleanup intents survive a failed abort, an unknown storage response, or a process crash. Once abandonment is confirmed, exact cleanup can continue independently of retry B; it cannot update B's parent state. A momentarily empty listing does not prove an older CreateMultipartUpload call cannot finish later: retain abandoned-attempt discovery in L3.
+Never choose an UploadId and associate it using the object key alone. A late initializer observation must not overwrite a canonical identity; the transaction must serialize with identity saves and recheck absence before abandonment. Durable cleanup intents survive a failed abort, an unknown storage response, or a process crash. Once abandonment is confirmed, exact cleanup follows the [multipart proof gate](README.md#multipart-cleanup-completion-contract) independently of retry B; it cannot update B's parent state. Close permission admission for the abandoned target only and retain coverage/proof revisions. A verified no-writer history can simplify settlement, but an empty or missing history is not proof. A momentarily empty listing does not prove an older CreateMultipartUpload call cannot finish later: retain abandoned-attempt discovery in L3.
 
 ## K3. Reconcile stale completion
 
