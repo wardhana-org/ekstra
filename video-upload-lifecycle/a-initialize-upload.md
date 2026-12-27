@@ -103,6 +103,8 @@ flowchart TD
 
 Saving a late observation is not permission to change the current session. Observations preserve exact provider, bucket, key, attempt ID and UploadId without overwriting an existing canonical identity. Conflicting observations require reconciliation.
 
+[D1 cancellation](d-cancel-or-expire.md#d1-claim-a-creator-cancellation) can fence/abandon initialization before an UploadId is known. A late A3/A4 result then feeds historical discovery/exact cleanup without changing CANCEL_PENDING; it cannot return a usable session or restart initialization. A matching idempotency replay returns the current accepted outcome.
+
 ## A5. Resolve an uncertain database save
 
 ```mermaid

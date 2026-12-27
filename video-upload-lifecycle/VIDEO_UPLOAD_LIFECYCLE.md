@@ -224,28 +224,33 @@ sequenceDiagram
 
     opt Creator requests cancellation
         C->>A: DELETE /uploads/{uploadId}
-        A->>A: Authenticate creator
-        A->>D: CANCEL_PENDING; close part admission and advance proof revision
-        Note right of D: Set cleanup_pending = true<br/>Persist ABORT_MULTIPART intent in the same transaction
+        A->>A: Authorize creator/platform
+        A->>D: Claim INITIALIZING/INITIALIZING_RETRYABLE/UPLOADING cancellation on current ID/version;<br/>CANCEL_PENDING; fence init; close part admission/proof revision
+        Note right of D: If initializing, atomically abandon; retain history/creates<br/>cleanup_pending=true; known-ID intents, unknown-ID discovery
 
-        alt Transition accepted
+        alt Cancellation commit confirmed
             D-->>A: Session reserved for cancellation
-            A->>S: Abort exact UploadId under confirmed cleanup claim
-            S-->>A: Abort response
-            A->>S: If settled: qualified exact re-abort/reclamation verification
+            alt Known eligible exact UploadId
+                A->>S: Abort exact UploadId under confirmed cleanup claim
+                S-->>A: Abort response
+                A->>S: If settled: qualified exact re-abort/reclamation verification
 
-            alt Qualified multipart settlement/reclamation confirmed
-                S-->>A: Post-settlement exact storage reclaimed
-                A->>D: Quota-first intent/session gate for ABORTED; proof-only credit
-                A-->>C: Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted
-            else VERIFIED_EXISTS
-                S-->>A: Multipart upload still exists
-                A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
-                A-->>C: Cancellation accepted
-            else UNKNOWN or multipart proof incomplete
-                S-->>A: Storage result is inconclusive
-                Note over A,S: Do not infer absence or delete<br/>from an unknown result
-                A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
+                alt Qualified multipart settlement/reclamation confirmed
+                    S-->>A: Post-settlement exact storage reclaimed
+                    A->>D: Quota-first intent/session gate for ABORTED; proof-only credit
+                    A-->>C: Upload cancelled only if ABORTED confirmed;<br/>otherwise cancellation accepted
+                else VERIFIED_EXISTS
+                    S-->>A: Multipart upload still exists
+                    A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
+                    A-->>C: Cancellation accepted
+                else UNKNOWN or multipart proof incomplete
+                    S-->>A: Storage result is inconclusive
+                    Note over A,S: Do not infer absence or delete<br/>from an unknown result
+                    A->>D: Keep CANCEL_PENDING<br/>and cleanup_pending = true
+                    A-->>C: Cancellation accepted
+                end
+            else No known UploadId
+                A->>A: L3 discovery/pending-session check; no fictional abort or quota credit
                 A-->>C: Cancellation accepted
             end
         else Session is COMPLETING or UPLOADED
@@ -254,6 +259,9 @@ sequenceDiagram
         else Session already pending or terminal
             D-->>A: Existing accepted state; preserve terminal target
             A-->>C: Return existing result
+        else Claim changed or commit unknown
+            A->>A: Primary resolve/reselect; no abort or success without confirmed claim
+            A-->>C: Current state or 503 unresolved cancellation
         end
 
         Note over C: Cancelled flow ends here

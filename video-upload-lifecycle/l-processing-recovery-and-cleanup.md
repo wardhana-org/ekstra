@@ -141,7 +141,7 @@ Keep original/generated objects and retained versions charged until their approp
 
 ```mermaid
 flowchart TD
-    Find["Find durably abandoned initialization attempts, including D2-expired reservations with no known ID<br/>Claim separate discovery lease and version"] --> Guard{"Discovery claim confirmed?"}
+    Find["Find durably abandoned initialization attempts, including D1-cancelled/D2-expired no-ID reservations<br/>Claim separate discovery lease and version"] --> Guard{"Discovery claim confirmed?"}
     Guard -->|No or unknown| Stop["Skip storage work; reread unknown claim"]
     Guard -->|Yes| List["List all multipart pages and filter exact historical key<br/>Include exact UploadIds from late initializer responses"]
     List --> Persist["Under discovery fence, recheck irreversible abandonment<br/>Persist deduplicated exact ABORT_MULTIPART intents"]
@@ -153,7 +153,7 @@ flowchart TD
 
 This job handles old initialization attempt A even while current attempt B has an active lease or is UPLOADING. An active **parent** does not protect an irreversibly abandoned **historical target** from cleanup; another owner of the same non-abandoned attempt does. Discovery and cleanup have their own ownership fences and never claim the parent's initialization lease.
 
-D2 also feeds this pass when it retires INITIALIZING/INITIALIZING_RETRYABLE: retain the former current attempt and every older unresolved attempt, even with zero known UploadIds or zero due intents. Expired parent state never suppresses discovery or discards late create/issuer reports. Exact late IDs are durably recorded/deduplicated into cleanup work under the existing parent/discovery serialization, with no parent revival. L3's independent pending-session scan can finish EXPIRE_PENDING after conclusive discovery closure without needing an abort that never had a target.
+D1 and D2 feed this pass when cancelling/expiring INITIALIZING or INITIALIZING_RETRYABLE: retain the former current attempt and every older unresolved attempt, even with zero known UploadIds or zero due intents. Pending/terminal parent state never suppresses discovery or discards late create/issuer reports. Exact late IDs are durably recorded/deduplicated into cleanup work under the existing parent/discovery serialization, with no parent revival. L3's independent pending-session scan can finish CANCEL_PENDING or EXPIRE_PENDING after conclusive discovery closure without needing an abort that never had a target; preserve its accepted ABORTED/EXPIRED target.
 
 A single empty listing or completion of all currently known intents does not settle an unresolved CreateMultipartUpload request: its UploadId might appear later. Keep the historical record and repeat discovery until terminal evidence or a documented provider/lifecycle guarantee settles that uncertainty. A retry must not erase A's discovery work. Storage lifecycle housekeeping remains the final safety net. Do not report all initialization cleanup complete while such discovery remains unresolved.
 

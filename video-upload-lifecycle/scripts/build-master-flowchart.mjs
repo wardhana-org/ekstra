@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { compactControls } from './compact-controls.mjs';
 
 // Parse the original control structure rather than reconstructing it from summaries.
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,17 +94,20 @@ function node(group, id, label, style = 'action', shape = 'box') {
   // The generated question-mark diamond needs no quoted text; source labels stay quoted.
   const diamondText = label === '?' ? '?' : `"${safe}"`;
   const definition = shape === 'diamond' ? `${id}{${diamondText}}` : shape === 'pill' ? `${id}(["${safe}"])` : `${id}["${safe}"]`;
-  const classes = { note: 'n', decision: 'd', entry: 'e', control: 'c', parallel: 'p' };
-  groups.get(group).push(`${definition}${style === 'action' ? '' : `:::${classes[style]}`}`);
+  groups.get(group).push(definition);
   metadata.set(id, { style, group });
   return id;
 }
-function edge(from, to, label = '', dotted = false) {
-  edgeTargets.push({ from, to });
+function renderEdge({ from, to, label = '', dotted = false }) {
   // Plain alphanumeric solid-edge labels need no quotes in Mermaid. Keep every
   // label verbatim while saving rendering space; complex/dotted labels stay quoted.
   const solidLabel = /^[A-Za-z0-9 ]+$/.test(label) ? escape(label) : `"${escape(label)}"`;
-  edges.push(`${from}${dotted ? '-.' : '-->'}${label ? (dotted ? ` "${escape(label)}" .->` : `|${solidLabel}|`) : (dotted ? '->' : '')}${to}`);
+  return `${from}${dotted ? '-.' : '-->'}${label ? (dotted ? ` "${escape(label)}" .->` : `|${solidLabel}|`) : (dotted ? '->' : '')}${to}`;
+}
+function edge(from, to, label = '', dotted = false) {
+  const value = { from, to, label, dotted };
+  edgeTargets.push(value);
+  edges.push(renderEdge(value));
 }
 function connect(ports, id) { for (const value of ports) edge(value.id, id, value.label || ''); }
 function mark(record, id) {
@@ -275,6 +279,21 @@ for (const record of prose) {
   node('RULES', id, record.text, 'note');
 }
 
+// Remove only source-free Skip/Done presentation nodes with transparent exits.
+// Do this after creating handoffs, so every incoming signal is retained.
+const mappedNodes = new Set(sourceNodes.values());
+const candidates = [...metadata.keys()].filter(id =>
+  /^s\d+_(skip|done)$/.test(id) && !mappedNodes.has(id));
+const compacted = compactControls(edgeTargets, candidates);
+edgeTargets.splice(0, edgeTargets.length, ...compacted.edges);
+edges.splice(0, edges.length, ...compacted.edges.map(renderEdge));
+for (const id of compacted.removed) {
+  const { group } = metadata.get(id);
+  groups.set(group, groups.get(group).filter(definition =>
+    definition.match(/^(\w+)[\[{(]/)?.[1] !== id));
+  metadata.delete(id);
+}
+
 const missing = records.filter(record => !covered.has(record.line));
 if (missing.length) throw new Error(`Unrepresented source lines: ${missing.map(record => record.line).join(', ')}`);
 const blocks = [];
@@ -312,7 +331,7 @@ Solid arrows follow the original local control flow. Dotted arrows identify inde
 
 The four earlier review resolutions cover saved-manifest completion recovery, storage rechecks and operator review, a shared attempt limit, and durable typed cleanup. See the [resolutions](README.md#review-concerns-and-resolutions). The later audit adds [initialization fencing](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract), and finding 8's [draft/media association contract](README.md#draft-and-media-association-contract). All eight original findings are addressed at the specification level; implementation and runtime validation remain. The upload pipeline is not implemented yet.
 
-This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries, request exits and cross-process handoffs remain separate. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
+This is intentionally a large reference chart. Use the README for the overview and the A–L pages for focused reading. Up to four consecutive actions share an ordered node, with actor and message text retained for each step. Decisions, loops, parallel boundaries and request exits remain separate. Source-free Skip/Done nodes may be collapsed into their successors; the resulting edges preserve ordered conditions and dotted handoffs. Source nodes and parallel joins are never collapsed. Compact node IDs map to source lines in the coverage report; the coverage check verifies the conversion against the sequence diagram rather than against summaries.
 
 \`\`\`mermaid
 ---
@@ -332,10 +351,21 @@ flowchart TB
 // Compact identifiers keep the complete chart under the default text-size limit.
 // Replace tokens outside quoted labels only: source message text stays exact.
 if (metadata.size > 26 * 26) throw new Error('Compact node ID capacity exceeded.');
-const compactIDs = new Map([...metadata.keys()].map((id, index) => [id,
-  String.fromCharCode(97 + Math.floor(index / 26)) + String.fromCharCode(97 + index % 26),
-]));
-const diagram = `${blocks.join('\n')}\n${edges.join('\n')}`.replace(/"[^"]*"|\b[A-Za-z_]\w*\b/g,
+// Frequently referenced nodes use one letter, then two; IDs carry no semantics.
+const degrees = new Map([...metadata.keys()].map(id => [id, 0]));
+for (const { from, to } of edgeTargets) {
+  degrees.set(from, degrees.get(from) + 1); degrees.set(to, degrees.get(to) + 1);
+}
+const rankedIDs = [...metadata.keys()].sort((a, b) => degrees.get(b) - degrees.get(a));
+const compactIDs = new Map(rankedIDs.map((id, index) => [id, index < 26
+  ? String.fromCharCode(97 + index)
+  : String.fromCharCode(97 + Math.floor((index - 26) / 26)) + String.fromCharCode(97 + (index - 26) % 26)]));
+const styleNames = { note: 'n', decision: 'd', entry: 'e', control: 'c', parallel: 'p' };
+const classStatements = Object.entries(styleNames).flatMap(([style, name]) => {
+  const ids = [...metadata].filter(([, value]) => value.style === style).map(([id]) => id);
+  return ids.length ? [`class ${ids.join(',')} ${name};`] : [];
+});
+const diagram = `${blocks.join('\n')}\n${edges.join('\n')}\n${classStatements.join('\n')}`.replace(/"[^"]*"|\b[A-Za-z_]\w*\b/g,
   token => token.startsWith('"') ? token : compactIDs.get(token) ?? token);
 const markdown = `${header}\n${diagram}\n\`\`\`\n\n## Rebuild or verify\n\nRun \`node video-upload-lifecycle/scripts/build-master-flowchart.mjs\` from the repository root to regenerate this chart and its coverage report. Add \`--check\` to verify both files without changing them. The generator rejects unrecognized syntax, undefined participants, unmatched control blocks, missing process letters, missing handoff targets, or uncovered source statements.\n`;
 for (const record of records.filter(value => value.type !== 'end')) {

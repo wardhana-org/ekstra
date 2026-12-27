@@ -8,14 +8,14 @@ The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract)
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing `end` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 
-Original source SHA-256 (LF normalized): `c6047ce20f45c16812834fb0882aba7d397d37ef27c19b74bf252403b14b056a`.
+Original source SHA-256 (LF normalized): `5c94b2b6b319522e512b5ea5040a45b7ce8905a003015e8433041bf67edf2823`.
 
 | Process | Messages | Notes and section markers | Control statements, including branches and ends |
 | --- | ---: | ---: | ---: |
 | A | 54 | 10 | 27 |
 | B | 16 | 5 | 13 |
 | C | 20 | 6 | 9 |
-| D | 26 | 6 | 17 |
+| D | 30 | 6 | 21 |
 | E | 70 | 9 | 47 |
 | F | 12 | 3 | 10 |
 | G | 30 | 11 | 22 |
@@ -25,7 +25,7 @@ Original source SHA-256 (LF normalized): `c6047ce20f45c16812834fb0882aba7d397d37
 | K | 69 | 11 | 57 |
 | L | 38 | 9 | 26 |
 
-Total: **744 source statements represented**, **744 checked**, **0 omitted**. Flowchart: **402 nodes**, **493 edges**. **80 ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
+Total: **752 source statements represented**, **752 checked**, **0 omitted**. Flowchart: **394 nodes**, **488 edges**. **80 ordered nodes** group consecutive actions without crossing control or handoff boundaries. Shared rules, scope, status, checksum responsibilities, and all deferred configuration choices also appear inside the flowchart.
 
 This is a content and structure check, not proof that the proposed architecture is correct or implemented. The source includes the four earlier [review resolutions](README.md#review-concerns-and-resolutions), the later [initialization-fencing contract](README.md#initialization-ownership-and-history), combined findings 2/3's [worker recovery and delivery policy](README.md#worker-failure-and-delivery-policy), finding 4's [abandoned output cleanup contract](README.md#abandoned-output-cleanup-contract), finding 5's [completion-repair gate](README.md#completion-repair-and-manifest-generations), finding 6's [isolated media execution contract](README.md#isolated-media-execution-contract), finding 7's [session cleanup completion contract](README.md#session-cleanup-completion-contract), and finding 8's [draft/media association contract](README.md#draft-and-media-association-contract). All eight original findings are addressed at the specification level; implementation and runtime validation remain.
 
@@ -37,405 +37,397 @@ These identifiers are rendering details and may change after regeneration. Line 
 
 | Chart node | Source lines or purpose |
 | --- | --- |
-| aa | L21 |
-| ab | L23 |
-| ac | L24 |
-| ad | L25 |
-| ae | L26 |
-| af | L27 |
-| ag | L28 |
-| ah | L29 |
-| ai | L31 |
-| aj | L33, L34, L35 |
-| ak | L36, L37 |
-| al | L38, L39, L41, L42, L43 |
-| am | L45, L47, L133 |
-| an | L46 |
-| ao | L48 |
-| ap | L50, L52, L132 |
-| aq | L51 |
-| ar | L53, L54, L55 |
-| as | L57, L60, L63, L66, L131 |
-| at | L58 |
-| au | L59 |
-| av | L61 |
-| aw | L62 |
-| ax | L64 |
-| ay | L65 |
-| az | L67, L68, L69, L70, L71 |
-| ba | L72, L73, L74, L76, L77 |
-| bb | L79, L83, L87, L130 |
-| bc | L80, L81 |
-| bd | L82 |
-| be | L84, L85 |
-| bf | L86 |
-| bg | L88, L90 |
-| bh | L92, L95, L99, L129 |
-| bi | L93 |
-| bj | L94 |
-| bk | L96, L97 |
-| bl | L98 |
-| bm | L100, L101 |
-| bn | L103, L106, L109, L123, L128 |
-| bo | L104 |
-| bp | L105 |
-| bq | L107 |
-| br | L108 |
-| bs | L110, L111, L112 |
-| bt | L114, L117, L120 |
-| bu | L115, L116 |
-| bv | L118, L119 |
-| bw | L122 |
-| bx | L124, L125, L126 |
-| by | L127 |
-| bz | L135 |
-| ca | L137, L174 |
-| cb | Synthetic control, trigger, or scope node |
-| cc | L138, L139, L141, L142, L143 |
-| cd | L145, L147, L149, L151, L173 |
-| ce | L146 |
-| cf | L148 |
-| cg | L150 |
-| ch | L152, L153 |
-| ci | L154 |
-| cj | L156, L170 |
-| ck | Synthetic control, trigger, or scope node |
-| cl | L157 |
-| cm | L159, L162, L166, L169 |
-| cn | L160, L161 |
-| co | L163, L164 |
-| cp | L165 |
-| cq | L167, L168 |
-| cr | L172 |
-| cs | L176 |
-| ct | L178, L220 |
-| cu | Synthetic control, trigger, or scope node |
-| cv | L179 |
-| cw | L181, L182, L183, L184 |
-| cx | L185, L187 |
-| cy | L189, L190, L192, L193, L194, L195 |
-| cz | L197, L199, L219 |
-| da | L198 |
-| db | L200, L203 |
-| dc | Synthetic control, trigger, or scope node |
-| dd | L201, L202 |
-| de | L205 |
-| df | L206, L208 |
-| dg | L210, L211, L212 |
-| dh | L213 |
-| di | L215, L218 |
-| dj | Synthetic control, trigger, or scope node |
-| dk | L216, L217 |
-| dl | L222 |
-| dm | L223 |
-| dn | L225, L260 |
-| do | Synthetic control, trigger, or scope node |
-| dp | L226, L227, L228, L229 |
-| dq | L231, L251, L254, L257 |
-| dr | L232, L233, L234, L235 |
-| ds | L237, L241, L245, L250 |
-| dt | L238, L239 |
-| du | L240 |
-| dv | L242, L243 |
-| dw | L244 |
-| dx | L246, L247, L248 |
-| dy | L249 |
-| dz | L252 |
-| ea | L253 |
-| eb | L255 |
-| ec | L256 |
-| ed | L259 |
-| ee | L262, L277 |
-| ef | Synthetic control, trigger, or scope node |
-| eg | L263, L264 |
-| eh | L266, L276 |
-| ei | Synthetic control, trigger, or scope node |
-| ej | L267, L268 |
-| ek | L270, L273, L275 |
-| el | L271, L272 |
-| em | L274 |
-| en | L279 |
-| eo | L281, L282, L283, L284, L285, L286 |
-| ep | L288, L290, L292, L294, L296, L299, L407 |
-| eq | L289 |
-| er | L291 |
-| es | L293 |
-| et | L295 |
-| eu | L297 |
-| ev | L298 |
-| ew | L300, L301 |
-| ex | L303, L326, L402, L406 |
-| ey | L304 |
-| ez | L305, L317, L322, L325 |
-| fa | L306 |
-| fb | L307, L308 |
-| fc | L309, L312, L316 |
-| fd | L310 |
-| fe | L311 |
-| ff | L313, L314 |
-| fg | L315 |
-| fh | L318, L319, L320 |
-| fi | L321 |
-| fj | L323 |
-| fk | L324 |
-| fl | L327, L330 |
-| fm | Synthetic control, trigger, or scope node |
-| fn | L328, L329 |
-| fo | L331, L334, L355, L401 |
-| fp | L332 |
-| fq | L333 |
-| fr | L335, L336 |
-| fs | L337, L346, L351, L354 |
-| ft | L338, L339, L340 |
-| fu | L341, L343, L345 |
-| fv | L342 |
-| fw | L344 |
-| fx | L347, L348, L349 |
-| fy | L350 |
-| fz | L352 |
-| ga | L353 |
-| gb | L356 |
-| gc | L357, L367, L400 |
-| gd | L358, L359, L360 |
-| ge | L361, L363, L366 |
-| gf | L362 |
-| gg | L364 |
-| gh | L365 |
-| gi | L368 |
-| gj | L369, L372, L399 |
-| gk | L370 |
-| gl | L371 |
-| gm | L373, L374, L375, L376 |
-| gn | L377 |
-| go | L378, L390, L395, L398 |
-| gp | L379, L380, L381 |
-| gq | L382, L385, L389 |
-| gr | L383 |
-| gs | L384 |
-| gt | L386, L387 |
-| gu | L388 |
-| gv | L391, L392, L393 |
-| gw | L394 |
-| gx | L396 |
-| gy | L397 |
-| gz | L403, L404 |
-| ha | L405 |
-| hb | L409 |
-| hc | L411, L438 |
-| hd | Synthetic control, trigger, or scope node |
-| he | L412, L413, L415, L416 |
-| hf | L418, L428, L431, L434, L437 |
-| hg | L419 |
-| hh | L421 |
-| hi | L423, L425, L427 |
-| hj | L424 |
-| hk | L426 |
-| hl | L429, L430 |
-| hm | L432, L433 |
-| hn | L435, L436 |
-| ho | L440 |
-| hp | L442, L443, L444, L445, L446, L448, L449, L450 |
-| hq | L452, L455, L457, L460, L462, L464, L471, L585 |
-| hr | L453, L454 |
-| hs | L456 |
-| ht | L458, L459 |
-| hu | L461 |
-| hv | L463 |
-| hw | L465 |
-| hx | L466, L468, L470 |
-| hy | L467 |
-| hz | L469 |
-| ia | L472 |
-| ib | L474, L488, L575 |
-| ic | Synthetic control, trigger, or scope node |
-| id | L475 |
-| ie | L476, L486 |
-| if | Synthetic control, trigger, or scope node |
-| ig | L477 |
-| ih | L478, L480, L482, L485 |
-| ii | L479 |
-| ij | L481 |
-| ik | L483, L484 |
-| il | L487 |
-| im | L489, L490, L491, L492 |
-| in | L493, L494, L495, L496, L497, L498 |
-| io | L500, L503, L554 |
-| ip | L501, L502 |
-| iq | L504 |
-| ir | L506, L508, L553 |
-| is | L507 |
-| it | L509 |
-| iu | L511, L512, L513, L514 |
-| iv | L515, L516, L517 |
-| iw | L519, L521, L552 |
-| ix | L520 |
-| iy | L522, L523 |
-| iz | L524, L531 |
-| ja | Synthetic control, trigger, or scope node |
-| jb | L525 |
-| jc | L526, L528, L530 |
-| jd | L527 |
-| je | L529 |
-| jf | L532, L533, L534, L535 |
-| jg | L537, L549, L551 |
-| jh | L538, L539 |
-| ji | L540, L542, L544, L546, L548 |
-| jj | L541 |
-| jk | L543 |
-| jl | L545 |
-| jm | L547 |
-| jn | L550 |
-| jo | L556, L572 |
-| jp | Synthetic control, trigger, or scope node |
-| jq | L557, L558 |
-| jr | L559, L561, L563, L565, L567, L569, L571 |
-| js | L560 |
-| jt | L562 |
-| ju | L564 |
-| jv | L566 |
-| jw | L568 |
-| jx | L570 |
-| jy | L573, L574 |
-| jz | L577 |
-| ka | L578, L580, L582, L584 |
-| kb | L579 |
-| kc | L581 |
-| kd | L583 |
-| ke | L587 |
-| kf | L589, L595 |
-| kg | Synthetic control, trigger, or scope node |
-| kh | L590, L591, L592, L593 |
-| ki | L594 |
-| kj | L597, L599, L601 |
-| kk | L598 |
-| kl | L600 |
-| km | L603 |
-| kn | L605, L622 |
-| ko | Synthetic control, trigger, or scope node |
-| kp | L606, L607, L608, L609 |
-| kq | L611, L613, L615, L617, L621 |
-| kr | L612 |
-| ks | L614 |
-| kt | L616 |
-| ku | L618, L619 |
-| kv | L620 |
-| kw | L624 |
-| kx | L626, L627, L628 |
-| ky | L630, L677 |
-| kz | Synthetic control, trigger, or scope node |
-| la | L631, L632 |
-| lb | L633, L635, L676 |
-| lc | L634 |
-| ld | L636, L649, L675 |
-| le | L637, L638 |
-| lf | L640, L643, L645, L648 |
-| lg | L641, L642 |
-| lh | L644 |
-| li | L646 |
-| lj | L647 |
-| lk | L650, L651 |
-| ll | L653, L655, L658, L674 |
-| lm | L654 |
-| ln | L656 |
-| lo | L657 |
-| lp | L659 |
-| lq | L660 |
-| lr | L661, L671, L673 |
-| ls | L662, L668 |
-| lt | Synthetic control, trigger, or scope node |
-| lu | L663, L664, L665, L666 |
-| lv | L667 |
-| lw | L670 |
-| lx | L672 |
-| ly | L678 |
-| lz | L680, L681 |
-| ma | L683, L767 |
-| mb | Synthetic control, trigger, or scope node |
-| mc | L684 |
-| md | L685, L687, L690, L766 |
-| me | L686 |
-| mf | L688, L689 |
-| mg | L691, L692, L693, L694 |
-| mh | L695, L707, L709, L761, L764 |
-| mi | L696 |
-| mj | L697, L700, L704, L706 |
-| mk | L698, L699 |
-| ml | L701, L702, L703 |
-| mm | L705 |
-| mn | L708 |
-| mo | L710, L711 |
-| mp | L712, L745, L758, L760 |
-| mq | L713 |
-| mr | L714, L723, L744 |
-| ms | L715, L716, L717 |
-| mt | L718, L720, L722 |
-| mu | L719 |
-| mv | L721 |
-| mw | L724 |
-| mx | L725, L727, L743 |
-| my | L726 |
-| mz | L728, L729, L730, L731 |
-| na | L732 |
-| nb | L733, L736, L740, L742 |
-| nc | L734 |
-| nd | L735 |
-| ne | L737, L738, L739 |
-| nf | L741 |
-| ng | L746, L747 |
-| nh | L748, L751, L755, L757 |
-| ni | L749 |
-| nj | L750 |
-| nk | L752, L753, L754 |
-| nl | L756 |
-| nm | L759 |
-| nn | L762, L763 |
-| no | L765 |
-| np | L769 |
-| nq | L771, L772 |
-| nr | L774, L786 |
-| ns | Synthetic control, trigger, or scope node |
-| nt | L775, L776 |
-| nu | L777, L780, L783, L785 |
-| nv | L778, L779 |
-| nw | L781, L782 |
-| nx | L784 |
-| ny | L788 |
-| nz | L789, L790, L791 |
-| oa | L793, L809 |
+| a | L773 |
+| b | L638, L685 |
+| c | L417 |
+| d | L564, L580 |
+| e | L581, L582 |
+| f | L419, L446 |
+| g | L460, L463, L465, L468, L470, L472, L479, L593 |
+| h | L137, L174 |
+| i | L267 |
+| j | L287 |
+| k | L296, L298, L300, L302, L304, L307, L415 |
+| l | L567, L569, L571, L573, L575, L577, L579 |
+| m | L135 |
+| n | L156, L170 |
+| o | L484, L494 |
+| p | L691, L775 |
+| q | L777 |
+| r | L782, L794 |
+| s | L801, L817 |
+| t | L823, L846 |
+| u | Synthetic control, trigger, or scope node |
+| v | L57, L60, L63, L66, L131 |
+| w | L103, L106, L109, L123, L128 |
+| x | L145, L147, L149, L151, L173 |
+| y | L222 |
+| z | L231, L256, L259, L262, L265 |
+| aa | L274, L284 |
+| ab | L426, L436, L439, L442, L445 |
+| ac | L532, L539 |
+| ad | L548, L550, L552, L554, L556 |
+| ae | L619, L621, L623, L625, L629 |
+| af | L703, L715, L717, L769, L772 |
+| ag | L38, L39, L41, L42, L43 |
+| ah | L79, L83, L87, L130 |
+| ai | L92, L95, L99, L129 |
+| aj | L159, L162, L166, L169 |
+| ak | L200, L203 |
+| al | L215, L218 |
+| am | L238, L242, L246, L251 |
+| an | L311, L334, L410, L414 |
+| ao | L313, L325, L330, L333 |
+| ap | L335, L338 |
+| aq | L339, L342, L363, L409 |
+| ar | L345, L354, L359, L362 |
+| as | L386, L398, L403, L406 |
+| at | L486, L488, L490, L493 |
+| au | L586, L588, L590, L592 |
+| av | L597, L603 |
+| aw | L611 |
+| ax | L648, L651, L653, L656 |
+| ay | L661, L663, L666, L682 |
+| az | L670, L676 |
+| ba | L693, L695, L698, L774 |
+| bb | L705, L708, L712, L714 |
+| bc | L720, L753, L766, L768 |
+| bd | L741, L744, L748, L750 |
+| be | L756, L759, L763, L765 |
+| bf | L785, L788, L791, L793 |
+| bg | L828, L831, L834, L837 |
+| bh | L838 |
+| bi | Synthetic control, trigger, or scope node |
+| bj | L45, L47, L133 |
+| bk | L50, L52, L132 |
+| bl | L114, L117, L120 |
+| bm | L122 |
+| bn | L178, L220 |
+| bo | L197, L199, L219 |
+| bp | L225, L268 |
+| bq | L233, L252, L255 |
+| br | L241 |
+| bs | L245 |
+| bt | L250 |
+| bu | L254 |
+| bv | L270, L285 |
+| bw | L278, L281, L283 |
+| bx | L317, L320, L324 |
+| by | L349, L351, L353 |
+| bz | L365, L375, L408 |
+| ca | L369, L371, L374 |
+| cb | L377, L380, L407 |
+| cc | L390, L393, L397 |
+| cd | L427 |
+| ce | L431, L433, L435 |
+| cf | L474, L476, L478 |
+| cg | L482, L496, L583 |
+| ch | Synthetic control, trigger, or scope node |
+| ci | L495 |
+| cj | L508, L511, L562 |
+| ck | L514, L516, L561 |
+| cl | L527, L529, L560 |
+| cm | L534, L536, L538 |
+| cn | L545, L557, L559 |
+| co | L549 |
+| cp | L568 |
+| cq | L572 |
+| cr | L605, L607, L609 |
+| cs | L613, L630 |
+| ct | L641, L643, L684 |
+| cu | L644, L657, L683 |
+| cv | L649, L650 |
+| cw | L669, L679, L681 |
+| cx | L706, L707 |
+| cy | L722, L731, L752 |
+| cz | L726, L728, L730 |
+| da | L727 |
+| db | L733, L735, L751 |
+| dc | L743 |
+| dd | L758 |
+| de | L786, L787 |
+| df | L803, L814, L816 |
+| dg | L809, L811, L813 |
+| dh | L825, L827, L845 |
+| di | L839, L842, L844 |
+| dj | L23 |
+| dk | L24 |
+| dl | L25 |
+| dm | L26 |
+| dn | L27 |
+| do | L28 |
+| dp | L31 |
+| dq | L33, L34, L35 |
+| dr | L36, L37 |
+| ds | L48 |
+| dt | L53, L54, L55 |
+| du | L58 |
+| dv | L61 |
+| dw | L64 |
+| dx | L67, L68, L69, L70, L71 |
+| dy | L72, L73, L74, L76, L77 |
+| dz | L80, L81 |
+| ea | L82 |
+| eb | L84, L85 |
+| ec | L88, L90 |
+| ed | L93 |
+| ee | L94 |
+| ef | L96, L97 |
+| eg | L100, L101 |
+| eh | L104 |
+| ei | L105 |
+| ej | L107 |
+| ek | L110, L111, L112 |
+| el | L115, L116 |
+| em | L118, L119 |
+| en | L124, L125, L126 |
+| eo | L138, L139, L141, L142, L143 |
+| ep | L146 |
+| eq | L148 |
+| er | L150 |
+| es | L152, L153 |
+| et | L154 |
+| eu | L157 |
+| ev | L160, L161 |
+| ew | L163, L164 |
+| ex | L165 |
+| ey | L167, L168 |
+| ez | L172 |
+| fa | L176 |
+| fb | L179 |
+| fc | L181, L182, L183, L184 |
+| fd | L185, L187 |
+| fe | L189, L190, L192, L193, L194, L195 |
+| ff | L201, L202 |
+| fg | L205 |
+| fh | L206, L208 |
+| fi | L210, L211, L212 |
+| fj | L213 |
+| fk | L216, L217 |
+| fl | L226, L227, L228, L229 |
+| fm | L232 |
+| fn | L234, L235, L236 |
+| fo | L239, L240 |
+| fp | L243, L244 |
+| fq | L247, L248, L249 |
+| fr | L253 |
+| fs | L257 |
+| ft | L258 |
+| fu | L260 |
+| fv | L261 |
+| fw | L263 |
+| fx | L264 |
+| fy | L271, L272 |
+| fz | L275, L276 |
+| ga | L279, L280 |
+| gb | L282 |
+| gc | L289, L290, L291, L292, L293, L294 |
+| gd | L305 |
+| ge | L308, L309 |
+| gf | L312 |
+| gg | L314 |
+| gh | L315, L316 |
+| gi | L318 |
+| gj | L319 |
+| gk | L321, L322 |
+| gl | L323 |
+| gm | L326, L327, L328 |
+| gn | L331 |
+| go | L336, L337 |
+| gp | L340 |
+| gq | L343, L344 |
+| gr | L346, L347, L348 |
+| gs | L350 |
+| gt | L352 |
+| gu | L355, L356, L357 |
+| gv | L360 |
+| gw | L364 |
+| gx | L366, L367, L368 |
+| gy | L370 |
+| gz | L372 |
+| ha | L376 |
+| hb | L378 |
+| hc | L381, L382, L383, L384 |
+| hd | L385 |
+| he | L387, L388, L389 |
+| hf | L391 |
+| hg | L392 |
+| hh | L394, L395 |
+| hi | L396 |
+| hj | L399, L400, L401 |
+| hk | L404 |
+| hl | L411, L412 |
+| hm | L420, L421, L423, L424 |
+| hn | L429 |
+| ho | L432 |
+| hp | L434 |
+| hq | L437, L438 |
+| hr | L440, L441 |
+| hs | L443, L444 |
+| ht | L448 |
+| hu | L450, L451, L452, L453, L454, L456, L457, L458 |
+| hv | L473 |
+| hw | L480 |
+| hx | L483 |
+| hy | L485 |
+| hz | L487 |
+| ia | L489 |
+| ib | L491, L492 |
+| ic | L497, L498, L499, L500 |
+| id | L501, L502, L503, L504, L505, L506 |
+| ie | L509, L510 |
+| if | L512 |
+| ig | L515 |
+| ih | L517 |
+| ii | L519, L520, L521, L522 |
+| ij | L523, L524, L525 |
+| ik | L528 |
+| il | L530, L531 |
+| im | L533 |
+| in | L535 |
+| io | L537 |
+| ip | L540, L541, L542, L543 |
+| iq | L546, L547 |
+| ir | L551 |
+| is | L553 |
+| it | L555 |
+| iu | L558 |
+| iv | L565, L566 |
+| iw | L570 |
+| ix | L574 |
+| iy | L576 |
+| iz | L578 |
+| ja | L585 |
+| jb | L595 |
+| jc | L598, L599, L600, L601 |
+| jd | L602 |
+| je | L614, L615, L616, L617 |
+| jf | L626, L627 |
+| jg | L632 |
+| jh | L634, L635, L636 |
+| ji | L639, L640 |
+| jj | L642 |
+| jk | L645, L646 |
+| jl | L652 |
+| jm | L654 |
+| jn | L655 |
+| jo | L658, L659 |
+| jp | L662 |
+| jq | L664 |
+| jr | L665 |
+| js | L667 |
+| jt | L668 |
+| ju | L671, L672, L673, L674 |
+| jv | L675 |
+| jw | L678 |
+| jx | L680 |
+| jy | L686 |
+| jz | L688, L689 |
+| ka | L692 |
+| kb | L694 |
+| kc | L696, L697 |
+| kd | L699, L700, L701, L702 |
+| ke | L704 |
+| kf | L709, L710, L711 |
+| kg | L713 |
+| kh | L716 |
+| ki | L718, L719 |
+| kj | L721 |
+| kk | L723, L724, L725 |
+| kl | L729 |
+| km | L732 |
+| kn | L734 |
+| ko | L736, L737, L738, L739 |
+| kp | L740 |
+| kq | L742 |
+| kr | L745, L746, L747 |
+| ks | L749 |
+| kt | L754, L755 |
+| ku | L757 |
+| kv | L760, L761, L762 |
+| kw | L764 |
+| kx | L767 |
+| ky | L770, L771 |
+| kz | L779, L780 |
+| la | L783, L784 |
+| lb | L789, L790 |
+| lc | L792 |
+| ld | L796 |
+| le | L797, L798, L799 |
+| lf | L802 |
+| lg | L804, L805, L806, L807 |
+| lh | L810 |
+| li | L812 |
+| lj | L815 |
+| lk | L819, L820, L821 |
+| ll | L824 |
+| lm | L826 |
+| ln | L829, L830 |
+| lo | L832, L833 |
+| lp | L835, L836 |
+| lq | L840, L841 |
+| lr | L843 |
+| ls | L848, L849, L850, L851 |
+| lt | L21 |
+| lu | L29 |
+| lv | L46 |
+| lw | L51 |
+| lx | L59 |
+| ly | L62 |
+| lz | L65 |
+| ma | L86 |
+| mb | L98 |
+| mc | L108 |
+| md | L127 |
+| me | Synthetic control, trigger, or scope node |
+| mf | L198 |
+| mg | L223 |
+| mh | Synthetic control, trigger, or scope node |
+| mi | Synthetic control, trigger, or scope node |
+| mj | Synthetic control, trigger, or scope node |
+| mk | L297 |
+| ml | L299 |
+| mm | L301 |
+| mn | L303 |
+| mo | L306 |
+| mp | L329 |
+| mq | L332 |
+| mr | L341 |
+| ms | L358 |
+| mt | L361 |
+| mu | L373 |
+| mv | L379 |
+| mw | L402 |
+| mx | L405 |
+| my | L413 |
+| mz | Synthetic control, trigger, or scope node |
+| na | L461, L462 |
+| nb | L464 |
+| nc | L466, L467 |
+| nd | L469 |
+| ne | L471 |
+| nf | L475 |
+| ng | L477 |
+| nh | L587 |
+| ni | L589 |
+| nj | L591 |
+| nk | L606 |
+| nl | L608 |
+| nm | Synthetic control, trigger, or scope node |
+| nn | L620 |
+| no | L622 |
+| np | L624 |
+| nq | L628 |
+| nr | Synthetic control, trigger, or scope node |
+| ns | L852, L854, L855, L857, L858, L860 |
+| nt | Synthetic control, trigger, or scope node |
+| nu | Synthetic control, trigger, or scope node |
+| nv | Synthetic control, trigger, or scope node |
+| nw | Synthetic control, trigger, or scope node |
+| nx | Synthetic control, trigger, or scope node |
+| ny | Synthetic control, trigger, or scope node |
+| nz | Synthetic control, trigger, or scope node |
+| oa | Synthetic control, trigger, or scope node |
 | ob | Synthetic control, trigger, or scope node |
-| oc | L794 |
-| od | L795, L806, L808 |
-| oe | L796, L797, L798, L799 |
-| of | L801, L803, L805 |
-| og | L802 |
-| oh | L804 |
-| oi | L807 |
-| oj | L811, L812, L813 |
-| ok | L815, L838 |
-| ol | Synthetic control, trigger, or scope node |
-| om | L816 |
-| on | L817, L819, L837 |
-| oo | L818 |
-| op | L820, L823, L826, L829 |
-| oq | L821, L822 |
-| or | L824, L825 |
-| os | L827, L828 |
-| ot | L830 |
-| ou | L831, L834, L836 |
-| ov | L832, L833 |
-| ow | L835 |
-| ox | L840, L841, L842, L843 |
-| oy | L844, L846, L847, L849, L850, L852 |
-| oz | Synthetic control, trigger, or scope node |
-| pa | Synthetic control, trigger, or scope node |
-| pb | Synthetic control, trigger, or scope node |
-| pc | Synthetic control, trigger, or scope node |
-| pd | Synthetic control, trigger, or scope node |
-| pe | Synthetic control, trigger, or scope node |
-| pf | Synthetic control, trigger, or scope node |
-| pg | Synthetic control, trigger, or scope node |
-| ph | Synthetic control, trigger, or scope node |
-| pi | Synthetic control, trigger, or scope node |
-| pj | Synthetic control, trigger, or scope node |
-| pk | Synthetic control, trigger, or scope node |
-| pl | Synthetic control, trigger, or scope node |
+| oc | Synthetic control, trigger, or scope node |
+| od | Synthetic control, trigger, or scope node |

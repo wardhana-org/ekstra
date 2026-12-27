@@ -339,6 +339,16 @@ Cleanup intents and retained initialization/discovery history must retain their 
 
 `cleanup_pending` is a summary, not a work queue or evidence of storage absence. Pending intents and unresolved discovery retain their durable schedules and history. An empty set of unfinished known intents does not prove completion when an older create call can still reveal another UploadId. The existing initialization-discovery evidence requirements apply; neither elapsed time nor lifecycle configuration without conclusive evidence supplies missing proof.
 
+### Claim cancellation before cleanup
+
+R1 supports cancellation in INITIALIZING, INITIALIZING_RETRYABLE and UPLOADING. Authenticate current platform access, then serialize the claim on the parent with retries, recovery, identity saves and completion. Recheck the current attempt/version and eligible state under the lock; a stale selection cannot cancel an unchecked successor. Take quota first if accounting may change. An active initialization lease does not prevent cancellation, and a passed reservation deadline does not change an already accepted cancellation/expiration target.
+
+In one transaction, enter CANCEL_PENDING with accepted target ABORTED, set `cleanup_pending=true`, invalidate initialization ownership, close target part admission and advance the proof revision. For initialization states, irreversibly abandon the current attempt; retain every older attempt, issuer/create outcome and discovery schedule. Persist deduplicated abort intents only for known eligible exact UploadIds, and discovery work for unresolved attempts even when none has a known ID. UPLOADING retains its canonical exact identity and normal abort intent. No database transaction spans storage calls.
+
+Resolve an unknown claim commit on the primary before aborting or reporting cancellation success. Confirmed rollback permits a newly guarded retry; a newer state is honored. COMPLETING/UPLOADED reject cancellation; repeated pending/terminal requests return their existing result and preserve an accepted EXPIRE_PENDING target. If completion commits first, cancellation cannot delete its storage; if cancellation commits first, old initialization/completion writes lose their guards.
+
+Late initialization responses append exact UploadIds to history and durably feed the existing discovery/cleanup paths. They cannot promote/reset CANCEL_PENDING, restore content links or bypass cleanup ownership. Known targets use D3; no-ID attempts use L3 discovery and its independent pending-session pass. A fully proven aggregate can later commit ABORTED, including when discovery conclusively settles without producing an abort target. Until then return the existing cancellation-accepted outcome. Keep quota holds until their separate release evidence is sufficient.
+
 ### Use one guarded completion rule
 
 Both the synchronous D path and L3 use the same session-completion operation. A session is complete only when **every required exact-target intent is durably finished, every relevant historical discovery is conclusively settled, and no unresolved operation can introduce another cleanup target**. Intent completion still requires its operation-specific eligibility and absence evidence, including the [multipart settlement/reclamation gate](#multipart-cleanup-completion-contract) and the post-settlement inventory proof for a prefix. Uncertain evidence makes the aggregate incomplete.
@@ -370,6 +380,9 @@ These are future runtime acceptance requirements. Documentation checks do not ex
 | Intent/finalization commits but its response is lost | Primary resolution preserves the committed result; no speculative terminal response, duplicate state transition or loss of pending work. |
 | Historical cleanup runs while a newer attempt is active, or media is FAILED | Historical records may progress under their own fences; the owner's summary clears only on complete aggregate proof, while active/newer lifecycle state and FAILED are preserved. |
 | Cancellation is repeated while pending or after completion | Return the accepted state without duplicating work or changing an expiration target; report cancellation complete only after confirmed ABORTED. |
+| Cancel INITIALIZING/INITIALIZING_RETRYABLE while CreateMultipartUpload is paused or its result unknown | Fence/abandon the current attempt and retain discovery without a fictional abort. A late ID becomes exact cleanup work, never a parent revival. |
+| Cancellation races with retry B, K recovery, identity save or completion | Serialize and recheck the current identity/version. Only the winning eligible transition acts; completion first rejects cancellation, cancellation first blocks later initialization/completion. |
+| Cancellation claim rolls back or acknowledgment is lost | Resolve on the primary; no destructive work or success from an unconfirmed claim. Repeated work remains deduplicated. |
 | Prefix is empty but its writer-settlement proof is missing | Its intent and owning aggregate stay unfinished; the generic session gate cannot bypass L2's proof requirements. |
 
 ## Worker failure and delivery policy
@@ -732,6 +745,17 @@ These are separate from the eight original findings documented above. Selecting 
 | 2. Completion races with storage lookups | Recheck the final object after multipart disappearance; preserve ambiguous outcomes. After the reconciliation window, flag operator review and continue read-only checks without resubmitting completion. [E3](e-complete-upload.md#e3-discover-and-validate-parts), [K3](k-upload-reconciliation.md#k3-reconcile-stale-completion) |
 | 3. Worker crashes bypass the retry limit | Enforce one maximum total attempt count in claiming, normal failure, and expired-lease recovery. Exhaustion creates durable FAILED and operator-review state without another retry. [G1](g-claim-and-inspect.md#g1-receive-and-claim), [H4](h-generate-outputs.md#h4-resolve-processing-failures), [L1](l-processing-recovery-and-cleanup.md#l1-recover-expired-processing-leases) |
 | 4. Failed original deletion has no retry | Persist typed cleanup intents before storage mutation; retry exact multipart aborts, invalid-object deletions, and abandoned-prefix cleanup until absence is confirmed. [L3](l-processing-recovery-and-cleanup.md#l3-retry-pending-storage-cleanup) |
+
+## Bounded audit R1–R4
+
+The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1`. These findings are separate from the earlier audit numbering. Documentation checks do not establish runtime implementation or MinIO qualification.
+
+| Finding | Status |
+| --- | --- |
+| R1: cancellation during initialization | Contract specified in D1 and the shared cancellation claim; database/storage race tests remain implementation acceptance requirements. |
+| R2: bounded resume error handling | Open. |
+| R3: canonical inspection prerequisite guards | Open diagram-consistency issue; G3/shared safety requirements are already present. |
+| R4: original sequence text-size validation | Open; the master-size guard does not yet cover the original sequence. |
 
 ## Configuration still deferred
 

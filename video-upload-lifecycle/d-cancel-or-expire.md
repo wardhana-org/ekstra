@@ -8,16 +8,26 @@ Both paths use the [session cleanup completion contract](README.md#session-clean
 
 ## D1. Claim a creator cancellation
 
+Use the [cancellation claim contract](README.md#claim-cancellation-before-cleanup), including initialization with no known MinIO UploadId. Cancellation does not wait for the initialization lease to expire.
+
 ```mermaid
 flowchart TD
-    Request["DELETE /uploads/{uploadId}"] --> Auth["Authenticate creator"]
-    Auth --> Claim["Guarded transition to CANCEL_PENDING; close target part-permission admission and advance proof revision<br/>Set cleanup_pending = true and persist exact ABORT_MULTIPART intent atomically"]
+    Request["DELETE /uploads/{uploadId}"] --> Auth["Authenticate and authorize platform access"]
+    Auth --> Claim["Under parent lock recheck current attempt/version and INITIALIZING, INITIALIZING_RETRYABLE or UPLOADING<br/>Enter CANCEL_PENDING; invalidate init ownership; close part admission; advance proof revision<br/>If initializing, abandon current attempt; retain all history/unresolved creates<br/>Set cleanup_pending=true; atomically persist known-ID abort intents and unresolved discovery work"]
     Claim --> Result{"Transition result?"}
-    Result -->|Accepted| Abort["Continue to D3<br/>Terminal target is ABORTED"]
+    Result -->|Commit confirmed| Targets{"Known eligible exact UploadIds?"}
+    Targets -->|Yes| Abort["D3 for exact intents; retain all unresolved discovery<br/>Terminal target is ABORTED"]
+    Targets -->|No| Discovery["No fictional abort target; L3 discovers late IDs<br/>Return cancellation accepted; retain CANCEL_PENDING"]
     Result -->|COMPLETING or UPLOADED| Conflict["Return 409<br/>Upload can no longer be cancelled"]
     Result -->|Already terminal| Existing["Return existing result"]
     Result -->|Already CANCEL_PENDING or EXPIRE_PENDING| Pending["Return current pending result; preserve accepted terminal target<br/>Retain existing cleanup work"]
+    Result -->|Attempt/state changed| Reread["Reread current session and retry only while eligible<br/>Never act on an unchecked successor"]
+    Result -->|Commit unknown| Resolve["Serialized primary resolution; preserve storage<br/>No abort or cancellation-success claim before confirmed persistence"]
 ```
+
+The guarded claim serializes with creator retries, K recovery, identity saves and E's completion claim. Recheck the current attempt after any selection race. If completion wins, cancellation is rejected; if cancellation wins, initialization/promotion/completion guards fail. An already accepted EXPIRE_PENDING target remains expiration. Cancellation can win before or after the reservation deadline if no pending/terminal transition has already won.
+
+For initialization states, mark the current attempt irreversibly abandoned, invalidate its version/owner/lease and retain all older unresolved attempts. For UPLOADING, retain the canonical exact identity and persist its normal abort intent. Late initializer results append exact observations and deduplicated cleanup work under the historical guards; they never restore the parent or its association. Discovery and the independent pending-session pass continue even with no known/due abort intent. Apply D3's full settlement/aggregate gate and independent quota proof before reporting ABORTED or crediting capacity.
 
 ## D2. Claim scheduled expiration
 
