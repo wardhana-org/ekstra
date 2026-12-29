@@ -15,7 +15,6 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <a href="#main">Skip to content</a>
         <SiteHeader />
         <main id="main">{children}</main>
         <footer><p>Ekstra · A home for creative work.</p></footer>
