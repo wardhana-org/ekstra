@@ -8,7 +8,7 @@ Both paths use the [session cleanup completion contract](README.md#session-clean
 
 ## D1. Claim a creator cancellation
 
-Use the [cancellation claim contract](README.md#claim-cancellation-before-cleanup), including initialization with no known MinIO UploadId. Cancellation does not wait for the initialization lease to expire.
+Use the [cancellation claim contract](README.md#claim-cancellation-before-cleanup), including initialization with no known S3 UploadId. Cancellation does not wait for the initialization lease to expire.
 
 ```mermaid
 flowchart TD
@@ -75,10 +75,10 @@ For cancellation, return “upload cancelled” only after the session's ABORTED
 
 Resolve unknown reservation/intent commits on the primary before destructive storage work; acquire the same cleanup ownership used by L3 and recheck it and eligibility before storage operations. A stale owner cannot finish an intent or finalize the session from an earlier observation. An abort response, empty listing or NoSuchUpload alone never completes the multipart intent. Confirm closed permission coverage and qualified write settlement, then qualified post-settlement reclamation for that exact target. The final session check serializes with cleanup-intent creation, permission/proof and discovery updates. No database transaction spans storage calls or waits for URL expiry/drain.
 
-D3 can record an early abort and return accepted/pending while L3 continues. Keep a due unfinished intent even if the UploadId disappears; reevaluate retained permissions, qualification and evidence with bounded work/backoff. A general quiet period, browser cancellation or ordinary network timeout cannot finish cleanup. The selected MinIO configuration must supply the contract's tested settlement/reclamation mechanism; this documentation does not assert that it already does.
+D3 can record an early abort and return accepted/pending while L3 continues. Keep a due unfinished intent even if the UploadId disappears; reevaluate retained permissions, qualification and evidence with bounded work/backoff. A general quiet period, browser cancellation or ordinary network timeout cannot finish cleanup. The selected S3 configuration must supply the contract's tested settlement/reclamation mechanism; this documentation does not assert that it already does.
 
 L3 rechecks pending sessions after intent or discovery progress, including sessions with no remaining due intent. Repeated cancellation returns the accepted pending/terminal result without changing an expiration target, duplicating work or resetting an active/newer attempt. Operator review never substitutes for cleanup proof.
 
 Apply the [platform quota contract](a-initialize-upload.md#platform-quota-contract) when considering release: acquire quota before parent/cleanup/ledger locks, then check the immutable target, expected ledger/proof revisions and current cleanup fence. A failed/cancelled upload retains the original charge and any output allowance that remains consumable or uncertain. Proven never-allocated future allowance can be released only after its admission is fenced closed; assigned writer holds need their own settlement evidence. No storage call or drain runs inside the accounting transaction.
 
-Quota credit is separate from the session result. ABORTED/EXPIRED, an absent UploadId or a completed intent alone does not authorize releasing other unresolved footprints. Follow-up finding 4's shared proof gate is specified; MinIO qualification and runtime tests remain pending. Retain each corresponding hold until its eligible proof is confirmed, using L3 quota reconciliation even for already terminal parents. D2's initialization expiry and D3's settlement gate both require database/storage race tests before implementation acceptance.
+Quota credit is separate from the session result. ABORTED/EXPIRED, an absent UploadId or a completed intent alone does not authorize releasing other unresolved footprints. Follow-up finding 4's shared proof gate is specified; S3 qualification and runtime tests remain pending. Retain each corresponding hold until its eligible proof is confirmed, using L3 quota reconciliation even for already terminal parents. D2's initialization expiry and D3's settlement gate both require database/storage race tests before implementation acceptance.

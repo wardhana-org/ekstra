@@ -37,11 +37,18 @@ pass before dependent work advances.
 
 ### 1. Qualify the storage assumptions
 
-Select and record the MinIO distribution/version, SDK, deployment topology and
-relevant configuration. Build a small isolated qualification harness that tests
-the actual browser-to-storage path, exact part sizes including the final part,
+Use IDCloudHost managed Object Storage under the
+[hosted-infrastructure decision](../../README.md#planned-hosted-infrastructure).
+Record the service/region/endpoint identity, SDK version, private development
+bucket and CORS configuration, and dated provider documentation/support evidence.
+IDCloudHost operates the storage service; no self-hosted storage server is planned.
+The application and test runner can run locally against the remote development
+bucket; real service usage may incur charges. Build an isolated qualification
+harness that tests the actual browser-to-storage path, exact part sizes including the final part,
 multipart completion and the evidence required for abort/write settlement and
-reclamation. Preserve reproducible configuration and results.
+reclamation. Preserve reproducible configuration and results. Offline substitutes
+can exercise application logic, but only the actual managed service can establish
+its behavior. Keep credentials out of browser code, reports and committed files.
 
 **Check:** demonstrate the [part-size contract](../../video-upload-lifecycle/b-upload-parts.md#enforced-part-size-contract)
 and [multipart cleanup contract](../../video-upload-lifecycle/README.md#multipart-cleanup-completion-contract)
@@ -57,7 +64,7 @@ Include cancellation during initialization, fixed reservation expiry, uncertain
 create/save outcomes, late UploadIds, durable discovery and exact-target cleanup.
 Keep quota release subject to its own proof.
 
-**Check:** real PostgreSQL/MinIO tests cover successful initialization, duplicate
+**Check:** real PostgreSQL/S3 tests cover successful initialization, duplicate
 and concurrent requests, quota contention, cancellation/expiry racing with
 initialization, lost responses and late storage results. Verify the contracts in
 [A](../../video-upload-lifecycle/a-initialize-upload.md),

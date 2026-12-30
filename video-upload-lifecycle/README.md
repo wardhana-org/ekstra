@@ -6,17 +6,21 @@ The overview groups A–L into the main upload path and independent background p
 
 ## Intended storage provider
 
-**MinIO is the intended object storage provider**, accessed through its S3-compatible API. The browser uploads parts directly to MinIO; the API coordinates authorization, reservation, completion and verification, and workers read/write media through the same storage API. S3 operation names and UploadId terminology throughout these documents refer to that API; they do not require AWS-hosted storage.
+**IDCloudHost managed Object Storage is the intended storage service**, accessed through its S3-compatible API. The browser uploads parts directly to private buckets; the API coordinates authorization, reservation, completion and verification, and workers read/write media through the same storage API. In these documents, **S3** names that API and the selected IDCloudHost service; it does not require AWS-hosted storage or a self-hosted MinIO server.
 
-This records the provider choice only. MinIO distribution, server/SDK versions, deployment topology, endpoints and detailed enforcement mechanisms remain undecided. AWS links remain protocol references, not proof of equivalent behavior in the chosen MinIO release. Verify the required limits, checksum and recovery/cleanup guarantees against that release before enabling the pipeline. The four follow-up findings below remain unresolved.
+**Infrastructure decision (2026-12-30):** use IDCloudHost for hosted application infrastructure and managed object storage. Next.js, the Go API, PostgreSQL, RabbitMQ and trusted media workers are planned for IDCloudHost-hosted infrastructure; service products, compute sizing and deployment topology remain to be selected. This is a provider decision, not an implemented deployment or a claim that every component is available as an IDCloudHost-managed service. See the [project architecture](../README.md#planned-hosted-infrastructure).
 
-The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies exact per-part bytes, common URL/retry/resume rules and completion checks. Direct uploads must stay disabled until the chosen MinIO/SDK path proves enforcement. Follow-up finding 1 remains **control specified; MinIO qualification pending**, not verified resolved.
+IDCloudHost operates the storage service; we configure the account, private buckets, credentials, SDK and application-facing endpoint/CORS policy. Retain the service/region/endpoint identity, SDK version, relevant bucket configuration and dated provider documentation or support evidence in qualification records. No underlying storage engine or operator-controlled server version is assumed. The [service page](https://idcloudhost.com/object-storage/) describes S3 compatibility, not proof of every required limit, checksum or recovery/cleanup guarantee. AWS links remain protocol references; verify the required behavior against the selected IDCloudHost service before enabling uploads. The four follow-up findings below remain unresolved.
+
+Local application development remains supported. Real storage qualification requires a separate IDCloudHost development bucket and credentials, uses the actual browser-to-storage path and may incur service charges. Keep production data and credentials separate; offline substitutes do not qualify the managed service. No cloud resources are provisioned by this documentation change.
+
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies exact per-part bytes, common URL/retry/resume rules and completion checks. Direct uploads must stay disabled until the chosen S3/SDK path proves enforcement. Follow-up finding 1 remains **control specified; S3 qualification pending**, not verified resolved.
 
 The [platform quota contract](a-initialize-upload.md#platform-quota-contract) specifies follow-up finding 2's atomic admission, original/output accounting and proof-based release. It is **atomic quota contract specified; implementation and database acceptance tests pending**. Quota counts original/generated payloads and retained versions/data, with bounded output capacity reserved upfront. Unproven cleanup keeps its quota holds, including after the expiry specified below.
 
 Per-platform allowances, finite output/write-footprint budgets and quota-deferral/reconciliation backoff must be configured before quota admission is enabled. This introduces no quota-management API or chosen production limits.
 
-The [initialization reservation expiry contract](#initialization-reservation-expiry-contract) specifies follow-up finding 3's fixed deadline, fenced retirement and late-upload discovery. Implementation and database/storage race tests remain pending. The [multipart cleanup completion contract](#multipart-cleanup-completion-contract) specifies finding 4's permission closure, write settlement and storage-verification gate. MinIO qualification and runtime tests remain pending; expiry alone grants no quota credit.
+The [initialization reservation expiry contract](#initialization-reservation-expiry-contract) specifies follow-up finding 3's fixed deadline, fenced retirement and late-upload discovery. Implementation and database/storage race tests remain pending. The [multipart cleanup completion contract](#multipart-cleanup-completion-contract) specifies finding 4's permission closure, write settlement and storage-verification gate. S3 qualification and runtime tests remain pending; expiry alone grants no quota credit.
 
 ## Lifecycle overview
 
@@ -221,7 +225,7 @@ These are implementation acceptance scenarios, not claims that runtime tests alr
 
 ## Initialization reservation expiry contract
 
-This specifies follow-up finding **3** across A, D2, K1/K2 and L3. It extends the existing expiration path to abandoned initialization reservations, without adding a public status, runtime job or migration. These are proposed persistence requirements; implementation and PostgreSQL/MinIO acceptance tests remain pending.
+This specifies follow-up finding **3** across A, D2, K1/K2 and L3. It extends the existing expiration path to abandoned initialization reservations, without adding a public status, runtime job or migration. These are proposed persistence requirements; implementation and PostgreSQL/S3 acceptance tests remain pending.
 
 ### Separate the reservation deadline from ownership leases
 
@@ -249,7 +253,7 @@ Known IDs use D3/L3; no-ID attempts use L3's independently leased historical dis
 
 Only the existing full session cleanup aggregate permits EXPIRE_PENDING → EXPIRED and clearing `cleanup_pending`: all required intents finished, discovery conclusively settled and no unresolved operation able to introduce another target. Uncertainty can keep the session pending indefinitely, with bounded work/backoff and operator visibility. Expiration prevents continued initialization admission; it does not promise that uncertain storage or quota is immediately reclaimable. Preserve late-observation identity/history through cleanup; any unexpected late target records new cleanup/review work without reopening initialization or silently deleting evidence.
 
-Quota release follows the [quota contract](a-initialize-upload.md#platform-quota-contract), independently of the public state. Proven unallocated future output allowance may be released after future processing is fenced closed and no attempt owns it. The original hold remains until all potential creates/writes are closed and exact targets are conclusively absent or never written. An empty listing, expiry timestamp, terminal state or finished abort alone grants no credit. Follow-up finding 4's [multipart completion gate](#multipart-cleanup-completion-contract) now specifies the required evidence, but its MinIO qualification remains pending; retain affected holds and L3 quota reconciliation while uncertain. Do not detach/delete the draft, remove retained media or restore a prior PRIMARY as an expiry side effect.
+Quota release follows the [quota contract](a-initialize-upload.md#platform-quota-contract), independently of the public state. Proven unallocated future output allowance may be released after future processing is fenced closed and no attempt owns it. The original hold remains until all potential creates/writes are closed and exact targets are conclusively absent or never written. An empty listing, expiry timestamp, terminal state or finished abort alone grants no credit. Follow-up finding 4's [multipart completion gate](#multipart-cleanup-completion-contract) now specifies the required evidence, but its S3 qualification remains pending; retain affected holds and L3 quota reconciliation while uncertain. Do not detach/delete the draft, remove retained media or restore a prior PRIMARY as an expiry side effect.
 
 ### Required initialization-expiry scenarios
 
@@ -262,7 +266,7 @@ These are future database/storage integration and race tests, not documentation-
 | K repeatedly sees absent/unknown storage, or its inspection crosses the deadline | Before expiry, normal fenced recovery; after expiry, no promotion/retry marker and D2 handles retirement. No absence is invented. |
 | Retry B or an identity save wins between D2 selection and claim | Old selection cannot retire unchecked B; reread/reselect its current identity/version and unchanged deadline. |
 | Expiry wins against retry, save, or initial completion | Losing transaction creates no new attempt, usable session or completion generation; late UploadIds go to history/cleanup only. |
-| Create sender pauses before dispatch or MinIO returns an UploadId after expiry | Preserve unresolved history/discovery; clean exact late targets under confirmed abandonment without reopening the parent or premature quota credit. |
+| Create sender pauses before dispatch or S3 returns an UploadId after expiry | Preserve unresolved history/discovery; clean exact late targets under confirmed abandonment without reopening the parent or premature quota credit. |
 | No UploadId is known, or a final discovery pass settles without finding any | Persist no fictional abort; independent discovery and the pending-session pass still run. Finalize only after issuer/operation closure and the aggregate proof. |
 | Expiry transaction rolls back, response is lost or another scheduler retries | No cleanup on an unconfirmed commit; primary resolution and guarded deduplication produce one accepted transition/work set. |
 | Previously issued part URLs/writes survive expiry | New URLs are denied; keep required storage/ledger holds until the operation-specific settlement proof exists. |
@@ -272,7 +276,7 @@ These are future database/storage integration and race tests, not documentation-
 
 ## Multipart cleanup completion contract
 
-This specifies follow-up finding **4** for every ABORT_MULTIPART intent in A5, D3, K2 and L3, including initialization orphans and late UploadIds. It preserves direct browser uploads, existing pending/terminal statuses and existing scheduled cleanup. It adds no runtime implementation, migration, upload proxy or service. **Settlement contract specified; MinIO qualification and database/storage acceptance tests pending.**
+This specifies follow-up finding **4** for every ABORT_MULTIPART intent in A5, D3, K2 and L3, including initialization orphans and late UploadIds. It preserves direct browser uploads, existing pending/terminal statuses and existing scheduled cleanup. It adds no runtime implementation, migration, upload proxy or service. **Settlement contract specified; S3 qualification and database/storage acceptance tests pending.**
 
 ### Retain every permission before it can leave the API
 
@@ -284,9 +288,9 @@ A paused API execution must never generate a later expiry from a fresh TTL after
 
 The guarded cancellation/expiration transaction closes new part-permission admission for its target; irreversible initialization abandonment closes it for that historical attempt only. Advance the proof revision and persist the exact abort intent with that closure. Historical cleanup must not close the newer active attempt's admission. Closure prevents new permissions; it does not revoke existing URLs or stop already admitted requests.
 
-### Qualify an actual MinIO settlement mechanism
+### Qualify the managed storage settlement mechanism
 
-Before new upload admission, storage initialization or part-permission issuance, require retained qualification evidence for both exact-size enforcement and this cleanup contract on the selected MinIO distribution/server version, SDK and browser-facing endpoint/proxy configuration. Unsupported, missing, changed or unknown qualification returns safe 503 with no new upload reservation, initialization or part permission. Preserve existing identities, holds and recovery/cleanup. No alternate transfer architecture or guessed production duration is selected here.
+Before new upload admission, storage initialization or part-permission issuance, require retained qualification evidence for both exact-size enforcement and this cleanup contract on the selected IDCloudHost service/endpoint, SDK version and browser-facing endpoint/proxy configuration. Unsupported, missing, changed or unknown qualification returns safe 503 with no new upload reservation, initialization or part permission. Preserve existing identities, holds and recovery/cleanup. No alternate transfer architecture or guessed production duration is selected here.
 
 Retain profiles covering earlier permissions and in-flight traffic during rollout. A new profile's stronger cutoff/drain assumptions cannot be applied retroactively to older requests without verified compatibility across their original admission path and current cleanup deployment. Missing compatibility keeps the relevant proof unresolved; changing configuration cannot erase prior authorizations or holds.
 
@@ -296,9 +300,9 @@ The profile must establish a concrete way to prove both **no further part data c
 2. All requests admitted before that cutoff are conclusively settled. A storage-enforced upper bound can be used only if verified to cover queued requests, stalled/slow bodies, retries, processing and durable side effects across the actual deployment; calculate its deadline conservatively from the latest possible admission. An API/browser timeout, connection close, elapsed lease or ordinary proxy timeout alone is not such a guarantee.
 3. After settlement, run the qualified exact-target abort/re-abort and verification sequence. Read every required ListParts page and any provider-required reclamation evidence. The profile must explain how hidden/incomplete part data is covered and what an absent UploadId means. An empty listing or NoSuchUpload before settlement is not final proof; repeat verification after settlement. Unknown/inconsistent observations remain unresolved.
 
-Repeated empty scans, a quiet period or a configured incomplete-upload lifecycle rule alone never establish these guarantees. If the selected MinIO path cannot provide qualified evidence, keep new admission disabled and existing cleanup pending; do not invent a time limit that makes it safe. A verified no-permission/no-writer history can eliminate the part-writer uncertainty for an initialization orphan, but it still needs qualified abort/reclamation evidence. Missing history cannot take that shortcut.
+Repeated empty scans, a quiet period or a configured incomplete-upload lifecycle rule alone never establish these guarantees. If the selected S3 path cannot provide qualified evidence, keep new admission disabled and existing cleanup pending; do not invent a time limit that makes it safe. A verified no-permission/no-writer history can eliminate the part-writer uncertainty for an initialization orphan, but it still needs qualified abort/reclamation evidence. Missing history cannot take that shortcut.
 
-[AWS's abort documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html) describes in-flight part uploads potentially succeeding after abort and repeated cleanup being necessary. This motivates the qualification requirement; it is not evidence of the chosen MinIO release's behavior or a universal drain-time formula.
+[AWS's abort documentation](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html) describes in-flight part uploads potentially succeeding after abort and repeated cleanup being necessary. This motivates the qualification requirement; it is not evidence of the selected IDCloudHost service's behavior or a universal drain-time formula.
 
 ### Use the same durable gate in D3 and L3
 
@@ -312,7 +316,7 @@ Do not treat NoSuchUpload as authority to delete a completed original, another U
 
 ### Required multipart cleanup acceptance scenarios
 
-These require isolated PostgreSQL and the actual selected MinIO/SDK/endpoint configuration, with controlled request pauses and faults. Documentation checks do not execute them or establish qualification.
+These require isolated PostgreSQL and the actual selected S3/SDK/endpoint configuration, with controlled request pauses and faults. Documentation checks do not execute them or establish qualification.
 
 | Scenario | Required outcome |
 | --- | --- |
@@ -327,7 +331,7 @@ These require isolated PostgreSQL and the actual selected MinIO/SDK/endpoint con
 | Initialization orphan has conclusively never had part permissions/writers | Use the qualified no-writer path for that exact ID; retain separate unresolved-create discovery and reclaim only its proven footprint. |
 | Lease/proof/configuration changes during inspection, or cleaners compete | Stale completion fails; another owner reevaluates retained evidence and only the current fenced decision can finish once. |
 | Intent/session/ledger commit rolls back or its response is lost | Primary resolution preserves one durable result; no premature success, lost work or duplicate quota credit. |
-| Qualification is absent or server/SDK/proxy configuration changes | Block new admission/init/permissions safely; existing unresolved cleanup remains scheduled and charged without speculative deletion. |
+| Qualification is absent or service/SDK/bucket/endpoint configuration changes | Block new admission/init/permissions safely; existing unresolved cleanup remains scheduled and charged without speculative deletion. |
 
 ## Session cleanup completion contract
 
@@ -730,12 +734,12 @@ Findings **2 and 3** are addressed together at the specification level by the [w
 
 ## Open follow-up audit
 
-These are separate from the eight original findings documented above. Selecting MinIO does not resolve them or establish MinIO-specific behavior:
+These are separate from the eight original findings documented above. Selecting IDCloudHost managed storage does not resolve them or establish its behavior:
 
-1. **[P1] Enforced part byte limits — control specified; MinIO qualification pending:** the [shared contract](b-upload-parts.md#enforced-part-size-contract) defines exact full/final sizes and fail-closed admission/URL issuance. It remains open until real MinIO/SDK qualification proves the selected enforcement mechanism; no version or unverified header mechanism is selected here.
+1. **[P1] Enforced part byte limits — control specified; S3 qualification pending:** the [shared contract](b-upload-parts.md#enforced-part-size-contract) defines exact full/final sizes and fail-closed admission/URL issuance. It remains open until real S3/SDK qualification proves the selected enforcement mechanism; no version or unverified header mechanism is selected here.
 2. **[P2] Atomic platform quota — atomic quota contract specified; implementation and database acceptance tests pending:** the [shared contract](a-initialize-upload.md#platform-quota-contract) defines quota-first S+O reservation, idempotent accounting transfers, deferred processing and proof-based release across original/generated/retained data. Numeric limits and runtime tests remain pending; initialization expiry and missing multipart-settlement proof never grant quota credit.
-3. **[P2] Initialization expiry — contract specified; implementation and database/storage race tests pending:** the [shared expiry contract](#initialization-reservation-expiry-contract) defines a fixed reservation deadline, fenced EXPIRE_PENDING retirement of initialization states, retained late UploadId discovery and proof-based cleanup/quota release. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid). Finding 4's settlement contract now applies; MinIO qualification remains pending.
-4. **[P2] Multipart abort settlement — contract specified; MinIO qualification and runtime tests pending:** the [shared contract](#multipart-cleanup-completion-contract) defines durable permission coverage/closure, qualified write settlement and post-settlement reclamation before exact intent/session completion or corresponding quota credit. D3/L3 retain pending work while uncertain. AWS abort semantics motivate the requirement but do not establish the selected MinIO release's guarantees; direct-upload admission requires qualification.
+3. **[P2] Initialization expiry — contract specified; implementation and database/storage race tests pending:** the [shared expiry contract](#initialization-reservation-expiry-contract) defines a fixed reservation deadline, fenced EXPIRE_PENDING retirement of initialization states, retained late UploadId discovery and proof-based cleanup/quota release. See [D2](d-cancel-or-expire.md#d2-claim-scheduled-expiration) and [K2](k-upload-reconciliation.md#k2-reconcile-initialization-without-a-known-uploadid). Finding 4's settlement contract now applies; S3 qualification remains pending.
+4. **[P2] Multipart abort settlement — contract specified; S3 qualification and runtime tests pending:** the [shared contract](#multipart-cleanup-completion-contract) defines durable permission coverage/closure, qualified write settlement and post-settlement reclamation before exact intent/session completion or corresponding quota credit. D3/L3 retain pending work while uncertain. AWS abort semantics motivate the requirement but do not establish the selected IDCloudHost service's guarantees; direct-upload admission requires qualification.
 
 ## Review concerns and resolutions
 
@@ -748,7 +752,7 @@ These are separate from the eight original findings documented above. Selecting 
 
 ## Bounded audit R1–R4
 
-The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1`. These findings are separate from the earlier audit numbering. Documentation checks do not establish runtime implementation or MinIO qualification.
+The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1`. These findings are separate from the earlier audit numbering. Documentation checks do not establish runtime implementation or S3 qualification.
 
 | Finding | Status |
 | --- | --- |
@@ -759,4 +763,4 @@ The read-only audit used source commit `e82b3a0b92ac87a8dac72cc715359a50ef3a1ac1
 
 ## Configuration still deferred
 
-MinIO is the intended provider; its distribution, server/SDK versions, deployment and endpoints remain deferred. Implementation must select and verify MinIO's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. Completion-call dispatch/SDK instrumentation and issuer-closure evidence must establish complete history; missing proof stays pending. None supplies a time-based substitute for missing write/call settlement proof. Isolated media handlers remain disabled until finite measured profiles, actual quota/security enforcement, image/tool versions, format allowlists, capacity headroom and watchdog/reaping budgets are supplied and validated; defaults do not imply production readiness. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.
+IDCloudHost managed Object Storage is selected; the account, service/region/endpoint identity, SDK version and bucket/CORS configuration remain deferred. The hosted-infrastructure decision does not choose instance sizes or deployment topology. Implementation must obtain provider documentation/support evidence and verify the service's multipart checksum algorithm and capabilities, browser fingerprint sample ranges and size, measured lease and renewal timings, reconciliation windows, the shared maximum total attempt count, retry and cleanup backoff, internal operator-review reporting, and RabbitMQ exchange, queue, and routing-key names. Worker operation/attempt/recovery budgets, safe lease margins, health-probe timing, acknowledgment timeout and broker redelivery/dead-letter policy must satisfy the relationships above. Also document provider-specific complete inventory/version deletion semantics, closure-evidence persistence, cleanup sweep budgets/backoff and the prolonged-uncertainty review threshold. Completion-call dispatch/SDK instrumentation and issuer-closure evidence must establish complete history; missing proof stays pending. None supplies a time-based substitute for missing write/call settlement proof. Isolated media handlers remain disabled until finite measured profiles, actual quota/security enforcement, image/tool versions, format allowlists, capacity headroom and watchdog/reaping budgets are supplied and validated; defaults do not imply production readiness. Member entitlement checks and HLS playback belong to the separate video-delivery lifecycle.

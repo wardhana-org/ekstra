@@ -4,7 +4,7 @@
 
 **Trigger:** An upload session is `UPLOADING`. Repeat B1 and B2 for each batch of required parts.
 
-All initial, replacement and resumed part permissions follow the shared [enforced part-size contract](#enforced-part-size-contract). The control is specified below; its implementation and MinIO qualification remain pending. This page does not establish that a particular MinIO release or SDK already enforces it.
+All initial, replacement and resumed part permissions follow the shared [enforced part-size contract](#enforced-part-size-contract). The control is specified below; its implementation and S3 qualification remain pending. This page does not establish that the selected IDCloudHost service or SDK already enforces it.
 
 ## B1. Obtain signed part URLs
 
@@ -18,7 +18,7 @@ flowchart TD
     State -->|Unexpired and UPLOADING| Validate["Validate requested part numbers<br/>Derive exact bytes from the immutable server plan"]
     Validate --> Parts{"Valid part request?"}
     Parts -->|No| Invalid["400 invalid part request; no URL"]
-    Parts -->|Yes| Qualified{"Current MinIO/SDK/endpoint qualified for exact-size enforcement and multipart cleanup?"}
+    Parts -->|Yes| Qualified{"Current S3/SDK/endpoint qualified for exact-size enforcement and multipart cleanup?"}
     Qualified -->|No or unknown| Disabled["503 upload temporarily unavailable; no URL<br/>Preserve the existing session"]
     Qualified -->|Yes| Hold{"Original quota hold remains valid for this reservation?"}
     Hold -->|No or unknown| Disabled
@@ -34,7 +34,7 @@ Serialize permission admission with cancellation, D2 and historical abandonment 
 
 ```mermaid
 flowchart TD
-    Put["Slice the exact expectedBytes as a Blob<br/>PUT directly to MinIO with the qualified request constraints/checksum"] --> Result{"Part result?"}
+    Put["Slice the exact expectedBytes as a Blob<br/>PUT directly to S3 with the qualified request constraints/checksum"] --> Result{"Part result?"}
     Result -->|Accepted| Store["Store part number, opaque ETag,<br/>and checksum locally"]
     Store --> Progress["Update browser-side progress<br/>Continue remaining parts or E"]
     Result -->|Confirmed expired permission| URL["Request replacement through B1<br/>Keep identical expected bytes and target"]
@@ -50,7 +50,7 @@ Repair after a completion mismatch is available only once the [E3/K3 reopening g
 
 ## Enforced part-size contract
 
-This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected MinIO configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); initialization expiry follows the [fixed-deadline contract](README.md#initialization-reservation-expiry-contract). Follow-up finding 4's [multipart cleanup contract](README.md#multipart-cleanup-completion-contract) is also specified, with MinIO qualification/runtime tests pending. These specifications add no runtime service/migration.
+This is the shared requirement for A admission, B permissions, C resume and E/K completion. It addresses follow-up finding 1 at the control-specification level. Actual enforcement on the selected S3 configuration must still be demonstrated before direct uploads are enabled. Platform accounting follows the separate [quota contract](a-initialize-upload.md#platform-quota-contract); initialization expiry follows the [fixed-deadline contract](README.md#initialization-reservation-expiry-contract). Follow-up finding 4's [multipart cleanup contract](README.md#multipart-cleanup-completion-contract) is also specified, with S3 qualification/runtime tests pending. These specifications add no runtime service/migration.
 
 ### Persist an immutable server-owned size plan
 
@@ -75,13 +75,13 @@ The API derives these values from the reservation; a part request supplies numbe
 
 ### Require proven enforcement before enabling uploads
 
-Qualify the chosen MinIO distribution/server version, SDK version and browser-facing endpoint configuration. Retain the actual enforcement mechanism, required request constraints, supported body encodings, relevant proxy/CORS behavior and test evidence, plus the multipart contract's settlement/reclamation qualification. Check that the running configuration matches this evidence at startup/reconfiguration and before new admission, storage initialization and URL issuance; reconfiguration cannot silently retain a qualified status for a different upload path. These checks use retained qualification evidence, not a full test run for every URL.
+Qualify the selected IDCloudHost managed service, SDK version and browser-facing endpoint/bucket configuration. Record the service/region/endpoint identity and dated provider documentation/support evidence; no operator-controlled storage server version is assumed. Retain the actual enforcement mechanism, required request constraints, supported body encodings, relevant proxy/CORS behavior and test evidence, plus the multipart contract's settlement/reclamation qualification. Check that the running configuration matches this evidence at startup/reconfiguration and before new admission, storage initialization and URL issuance; reconfiguration cannot silently retain a qualified status for a different upload path. These checks use retained qualification evidence, not a full test run for every URL.
 
 Expose only a qualified configuration for direct uploads; a rollout must preserve enforcement for still-valid issued permissions. Stopping new URL issuance does not revoke old URLs or settle already-issued requests. Existing recovery/cleanup rules continue to govern that uncertainty; qualification loss alone authorizes no deletion or quota release.
 
-Do not assume that an ordinary presigned PUT, an arbitrary signed header or a POST-form policy enforces multipart `UploadPart` length. This update selects no unverified header mechanism or MinIO/SDK versions. Qualification must prove that the direct storage path rejects both longer and shorter part bodies and accepts the expected size with otherwise valid authorized metadata/checksums. Expired permissions or unrelated checksum failures alone are not evidence of byte enforcement. No out-of-plan body may become an accepted successful stored part; transport interruption/uncertain partial storage keeps existing reconciliation responsibility.
+Do not assume that an ordinary presigned PUT, an arbitrary signed header or a POST-form policy enforces multipart `UploadPart` length. This update selects no unverified header mechanism, service profile or SDK version. Qualification must prove that the direct storage path rejects both longer and shorter part bodies and accepts the expected size with otherwise valid authorized metadata/checksums. Expired permissions or unrelated checksum failures alone are not evidence of byte enforcement. No out-of-plan body may become an accepted successful stored part; transport interruption/uncertain partial storage keeps existing reconciliation responsibility.
 
-If evidence is absent, unsupported, unknown or no longer matches the running configuration, fail closed with a safe `503` before a new upload reservation or MinIO initialization. A0 may already have created a draft; it remains a draft. For an existing session, preserve its identities/state and issue no new part URL or initialization call until qualification is restored. No unrestricted direct-upload fallback, upload gateway or alternative architecture is introduced here.
+If evidence is absent, unsupported, unknown or no longer matches the running configuration, fail closed with a safe `503` before a new upload reservation or S3 initialization. A0 may already have created a draft; it remains a draft. For an existing session, preserve its identities/state and issue no new part URL or initialization call until qualification is restored. No unrestricted direct-upload fallback, upload gateway or alternative architecture is introduced here.
 
 This gate does not prevent read-only idempotency results, storage inspection, existing cleanup/reconciliation or completion of already uploaded parts once E/K conclusively verify the required sizes. It prevents new transfer permissions and initialization, not recovery of an already durable outcome.
 
@@ -110,7 +110,7 @@ Known size mismatches use the existing missing/invalid-parts repair gate. Unknow
 
 ### Required byte-enforcement qualification scenarios
 
-These are future tests against real MinIO through the intended browser-facing endpoint. Documentation checks and mocked storage cannot establish qualification.
+These are future tests against the actual IDCloudHost development bucket through the intended browser-facing endpoint. Documentation checks and mocked storage cannot establish qualification.
 
 | Scenario | Required result |
 | --- | --- |

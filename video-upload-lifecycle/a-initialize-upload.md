@@ -51,7 +51,7 @@ flowchart TD
     State -->|Existing unexpired usable or completed session| Existing["Close transaction; return original IDs and current upload state<br/>No reattachment or repeated content-version increment"]
     State -->|Expired or already pending/terminal reservation| Expired["Close transaction; return original IDs/current unavailable or accepted outcome<br/>No new attempt; due eligible sessions go to D2"]
     State -->|Unexpired reservation with active initialization lease| Pending["Close transaction; return 202 initialization pending"]
-    State -->|New reservation| Draft["Require qualified MinIO, configured finite lifetime and original/output budgets<br/>Lock platform quota before content; recheck idempotency, platform, permission, VIDEO/DRAFT and version<br/>Reserve S plus bounded O; keep transaction open for atomic reservation in A3"]
+    State -->|New reservation| Draft["Require qualified S3, configured finite lifetime and original/output budgets<br/>Lock platform quota before content; recheck idempotency, platform, permission, VIDEO/DRAFT and version<br/>Reserve S plus bounded O; keep transaction open for atomic reservation in A3"]
     Draft -->|Checks pass| Claim["Continue to A3 with reserved IDs<br/>No storage call yet"]
     Draft -->|Rejected| Reject["Rollback; 401/403, 404, 409 or quota 413/422<br/>No new media/upload/association or storage operation"]
     Draft -->|Qualification/accounting unavailable or unknown| Disabled["503 upload temporarily unavailable<br/>No new charge/media/upload/PRIMARY or storage initialization; preserve existing state"]
@@ -75,9 +75,9 @@ flowchart TD
     Confirm -->|No or unknown| Reread["Reread primary; no storage without confirmed ownership<br/>Return pending if ownership cannot be established"]
     Confirm -->|Yes| Eligible{"Current ownership/state/deadline confirmed?"}
     Eligible -->|No or unknown| Stop["Reread primary; no initialization dispatch<br/>Overdue eligible reservation goes to D2; return current state"]
-    Eligible -->|Yes| Qualified{"Current MinIO size/cleanup configuration still qualified?"}
-    Qualified -->|No or unknown| Disabled["503; preserve committed reservation under existing fences<br/>Issue no MinIO initialization call"]
-    Qualified -->|Yes| Create["MinIO CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
+    Eligible -->|Yes| Qualified{"Current S3 size/cleanup configuration still qualified?"}
+    Qualified -->|No or unknown| Disabled["503; preserve committed reservation under existing fences<br/>Issue no S3 initialization call"]
+    Qualified -->|Yes| Create["S3 CreateMultipartUpload<br/>with configured checksum algorithm; no open DB transaction"]
     Create --> Result{"Storage result?"}
     Result -->|Retryable or unknown| Retry["Preserve attempt for reconciliation<br/>Init-fenced INITIALIZING_RETRYABLE and lease release<br/>Client retries with same key"]
     Result -->|Permanent failure| Failed["Init-fenced initialization FAILED<br/>Return terminal failure only after confirmed state write"]
@@ -86,7 +86,7 @@ flowchart TD
 
 Object key: `originals/{platformId}/{mediaId}/{initializationAttemptId}/source`. A new reservation commits the quota ledger/counters, content/media/upload/PRIMARY creation and content-version advancement atomically; any rejected check, role/uniqueness failure or transaction rollback restores the prior quota and draft. Initialization retries reuse existing holds and change only upload/attempt state. No transaction spans storage. Return the confirmed media/upload identities and the reservation's resulting content version; matching retries do not advertise that historical version as the editor's current one.
 
-Persist the absolute reservation `expires_at` in that first transaction before storage, using a configured finite lifetime and database time. Missing lifetime configuration fails new admission safely with 503. Keep it unchanged on retry/recovery and return the same expiry in A4/A5; never compute a fresh deadline when MinIO finally responds. Retain create admission/issuer and SDK-send history for every possible dispatch/retry so expiry discovery can establish closure; ambiguity remains unresolved. If the deadline elapses before dispatch/save, stop new initialization and let D2 retire the reservation. Previously admitted/issued calls remain possible and their late exact identities must be preserved even after the initialization fence fails.
+Persist the absolute reservation `expires_at` in that first transaction before storage, using a configured finite lifetime and database time. Missing lifetime configuration fails new admission safely with 503. Keep it unchanged on retry/recovery and return the same expiry in A4/A5; never compute a fresh deadline when S3 finally responds. Retain create admission/issuer and SDK-send history for every possible dispatch/retry so expiry discovery can establish closure; ambiguity remains unresolved. If the deadline elapses before dispatch/save, stop new initialization and let D2 retire the reservation. Previously admitted/issued calls remain possible and their late exact identities must be preserved even after the initialization fence fails.
 
 Once reservation commits, a storage initialization failure leaves the same media attached with its recoverable/failed outcome; it does not restore the previous PRIMARY or roll back an unrelated later content edit. The old media remains private platform inventory. Abandonment is irreversible; old attempt A can never become current again after retry B starts. If a failure-state update loses its fence, reread instead of changing or reporting B's outcome.
 
@@ -130,11 +130,11 @@ Scheduled recovery of the current attempt is in [K1 and K2](k-upload-reconciliat
 
 ## Platform quota contract
 
-This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Findings 1 and 4 still require MinIO qualification against their size/cleanup contracts; finding 3 has an [expiry contract](README.md#initialization-reservation-expiry-contract). Documented controls do not establish runtime behavior.
+This is the proposed shared contract for follow-up finding **2**. Atomic quota admission is specified; implementation and PostgreSQL acceptance tests remain pending. It adds no migration, running quota service, quota-management API or public processing status. Findings 1 and 4 still require S3 qualification against their size/cleanup contracts; finding 3 has an [expiry contract](README.md#initialization-reservation-expiry-contract). Documented controls do not establish runtime behavior.
 
 ### Count stored payloads and persistent reservations
 
-Quota counts original and generated object payload bytes, retained media, retained object versions and cleanup-pending data. Each stored object/version is charged once to its owning platform, independent of the number of content associations. Worker scratch files and MinIO's internal metadata/redundancy overhead are infrastructure capacity concerns outside this logical quota. A shared bucket's aggregate quota or an API-process mutex cannot replace platform-wide admission in PostgreSQL.
+Quota counts original and generated object payload bytes, retained media, retained object versions and cleanup-pending data. Each stored object/version is charged once to its owning platform, independent of the number of content associations. Worker scratch files and S3's internal metadata/redundancy overhead are infrastructure capacity concerns outside this logical quota. A shared bucket's aggregate quota or an API-process mutex cannot replace platform-wide admission in PostgreSQL.
 
 | Logical record | Required information and invariant |
 | --- | --- |
@@ -172,9 +172,9 @@ Use quota-first, fenced, idempotent ledger transitions alongside confirmed clean
 
 Unallocated future allowance may be released only after a fenced end to future processing and proof that no attempt owns it. Used targets and assigned writer holds need their operation-specific absence/settlement evidence. Partial release is allowed only for independently proven entries; unresolved entries retain their full necessary holds. READY, FAILED, ABORTED, EXPIRED, a finished cleanup intent or an empty inventory is not sufficient by itself.
 
-Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Follow-up finding 4's [multipart proof gate](README.md#multipart-cleanup-completion-contract) is specified but still needs MinIO qualification/runtime validation: do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. D2's initialization expiry retires admission and schedules discovery/cleanup; it never silently expires quota. Pending or terminal reservations retain every necessary unresolved hold under the release rules above.
+Retained media remains charged after detachment/replacement or draft deletion; another draft's reference creates no extra copy or charge. This contract adds no media-deletion command, automatic retention expiry or broad storage deletion. Follow-up finding 4's [multipart proof gate](README.md#multipart-cleanup-completion-contract) is specified but still needs S3 qualification/runtime validation: do not infer quota credit from an abort/NoSuchUpload observation or the session's terminal status. D2's initialization expiry retires admission and schedules discovery/cleanup; it never silently expires quota. Pending or terminal reservations retain every necessary unresolved hold under the release rules above.
 
-L3's existing scheduled work also rechecks pending ledger-release candidates independently of unfinished intents or pending session states, so a late proof can release a hold after the parent becomes terminal. Bound work/backoff, preserve necessary history and report prolonged holds. This is reconciliation within existing scheduled work, not another service. Record Q/U/R, quota denials, outstanding-hold age, deferred jobs, drift and unresolved deltas through existing diagnostics/operator review. PostgreSQL/MinIO observations remain outside long-held transactions; apply only confirmed evidence under the final guards.
+L3's existing scheduled work also rechecks pending ledger-release candidates independently of unfinished intents or pending session states, so a late proof can release a hold after the parent becomes terminal. Bound work/backoff, preserve necessary history and report prolonged holds. This is reconciliation within existing scheduled work, not another service. Record Q/U/R, quota denials, outstanding-hold age, deferred jobs, drift and unresolved deltas through existing diagnostics/operator review. PostgreSQL/S3 observations remain outside long-held transactions; apply only confirmed evidence under the final guards.
 
 ### Required quota acceptance scenarios
 

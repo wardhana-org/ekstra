@@ -2,9 +2,9 @@
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
-MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
+IDCloudHost managed Object Storage is the selected S3-compatible service under the [infrastructure decision](README.md#intended-storage-provider). Account, endpoint, SDK and bucket configuration remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified service behavior.
 
-Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; MinIO qualification and runtime tests are pending. Multipart absence alone cannot finish cleanup or release quota.
+Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real S3/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; S3 qualification and runtime tests are pending. Multipart absence alone cannot finish cleanup or release quota.
 
 G's quota deferral commits an independent future outbox event; F's existing due-event schedule dispatches it later. It does not claim a processing attempt or increment the count while waiting for quota.
 
@@ -42,11 +42,11 @@ dx["[A/D]Init fence: current ID/version/owner/state; DB-time lease and expires_a
 me["[A/S]Selection is not ownership; no transaction spans storage calls<br>History cannot promote/reset parent<br>Init abort needs durable abandonment and exact-target intent"]
 t(["Creator<br>Start/resume/cancel/complete/poll/publish"])
 bl(["Schedules<br>Dispatch/upload/processing recovery"])
-no["Creator Studio video upload.<br>Browser → private MinIO (S3 API).<br>API: authorization/upload state/jobs/recovery.<br>Entitlement/HLS playback: separate lifecycle."]
-np["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = MinIO (S3 API)<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = Trusted Worker Coordinator<br>P = Isolated Media Tools"]
+no["Creator Studio video upload.<br>Browser → private IDCloudHost S3.<br>API: authorization/upload state/jobs/recovery.<br>Entitlement/HLS playback: separate lifecycle."]
+np["C = Creator Browser<br>A = Backend API<br>D = PostgreSQL<br>S = IDCloudHost S3<br>O = Outbox Dispatcher<br>Q = RabbitMQ<br>W = Trusted Worker Coordinator<br>P = Isolated Media Tools"]
 nq["Opaque ETags.<br>Worker SHA-256: canonical full-object integrity.<br>ffprobe: media structure.<br>Through publication; recovery for incomplete states."]
 nr["Status: Proposed architecture. This describes the intended end-to-end lifecycle and is not implemented yet."]
-ns["the MinIO-supported multipart checksum algorithm and capabilities;"]
+ns["the S3-supported multipart checksum algorithm and capabilities;"]
 nt["the byte ranges and sample size used by the browser resume fingerprint;"]
 nu["lease durations, renewal intervals and reconciliation windows based on measured processing times;"]
 nv["a finite fixed reservation lifetime from first admission, never extended by retry/recovery/resume;"]

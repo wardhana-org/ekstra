@@ -20,7 +20,7 @@ Selection is only a hint. A creator retry can replace the selected attempt befor
 
 Every K1/K2 parent update, retry marker and lease release requires the [initialization fence](README.md#initialization-ownership-and-history). Zero affected rows means ownership was lost; an unknown commit requires a serialized primary reread before acting. Never fall back to an update by upload ID alone.
 
-Check the [fixed reservation deadline](README.md#initialization-reservation-expiry-contract) at claim and again at each mutation. If it passes while K inspects/lists MinIO, preserve exact observations but do not promote, mark retryable, renew or extend the reservation. Route the current candidate to D2 for its separate guarded retirement. A stale K selection or storage result cannot expire an unchecked successor. K1/K2 never replace D2's retirement/abandonment transaction or revive EXPIRE_PENDING/EXPIRED.
+Check the [fixed reservation deadline](README.md#initialization-reservation-expiry-contract) at claim and again at each mutation. If it passes while K inspects/lists S3, preserve exact observations but do not promote, mark retryable, renew or extend the reservation. Route the current candidate to D2 for its separate guarded retirement. A stale K selection or storage result cannot expire an unchecked successor. K1/K2 never replace D2's retirement/abandonment transaction or revive EXPIRE_PENDING/EXPIRED.
 
 ## K1. Recover initialization with a known S3 UploadId
 

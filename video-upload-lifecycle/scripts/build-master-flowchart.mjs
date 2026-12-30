@@ -272,7 +272,7 @@ const prose = lines.flatMap((line, index) => {
   if (line.startsWith('- ')) return [{ line: index + 1, text: line.slice(2) }];
   return [];
 });
-node('RULES', 'scope', 'Creator Studio video upload.<br/>Browser → private MinIO (S3 API).<br/>API: authorization/upload state/jobs/recovery.<br/>Entitlement/HLS playback: separate lifecycle.', 'note');
+node('RULES', 'scope', 'Creator Studio video upload.<br/>Browser → private IDCloudHost S3.<br/>API: authorization/upload state/jobs/recovery.<br/>Entitlement/HLS playback: separate lifecycle.', 'note');
 node('RULES', 'actors', [...actors].map(([key, name]) => `${shortActors.get(key)} = ${name}`).join('<br/>'), 'note');
 node('RULES', 'integrity', 'Opaque ETags.<br/>Worker SHA-256: canonical full-object integrity.<br/>ffprobe: media structure.<br/>Through publication; recovery for incomplete states.', 'note');
 for (const record of prose) {
@@ -338,9 +338,9 @@ const header = `# Complete master video upload flowchart
 
 [Overview and process index](README.md) · [Original sequence diagram](VIDEO_UPLOAD_LIFECYCLE.md) · [Source coverage](MASTER_FLOWCHART_COVERAGE.md)
 
-MinIO is the intended storage provider, using its S3-compatible API. Distribution, versions and deployment remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified MinIO behavior.
+IDCloudHost managed Object Storage is the selected S3-compatible service under the [infrastructure decision](README.md#intended-storage-provider). Account, endpoint, SDK and bucket configuration remain deferred; this provider choice does not resolve the [four open follow-up findings](README.md#open-follow-up-audit) or establish verified service behavior.
 
-Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real MinIO/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; MinIO qualification and runtime tests are pending. Multipart absence alone cannot finish cleanup or release quota.
+Follow-up finding 1 has an [exact part-size control](b-upload-parts.md#enforced-part-size-contract) specified; real S3/SDK qualification remains pending. New admission/initialization and part permissions fail closed until qualified. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation and database acceptance tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation and database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; S3 qualification and runtime tests are pending. Multipart absence alone cannot finish cleanup or release quota.
 
 G's quota deferral commits an independent future outbox event; F's existing due-event schedule dispatches it later. It does not claim a processing attempt or increment the count while waiting for quota.
 
@@ -413,9 +413,9 @@ const coverage = `# Master flowchart source coverage
 
 [Full flowchart](MASTER_FLOWCHART.md) · [Original source](VIDEO_UPLOAD_LIFECYCLE.md)
 
-MinIO is the intended provider; its distribution, versions, deployment and guarantees remain unverified. The [four follow-up findings](README.md#open-follow-up-audit) remain open.
+IDCloudHost managed Object Storage is the selected service; endpoint/SDK/bucket configuration and guarantees remain unverified. See the [provider decision](README.md#intended-storage-provider). The [four follow-up findings](README.md#open-follow-up-audit) remain open.
 
-The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified MinIO mechanism. Qualification is pending. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation/database tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation/database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; MinIO qualification/runtime tests are pending. Absence alone never proves multipart cleanup complete.
+The [enforced part-size contract](b-upload-parts.md#enforced-part-size-contract) specifies follow-up finding 1's control, not a verified S3 mechanism. Qualification is pending. Finding 2 has an [atomic quota contract](a-initialize-upload.md#platform-quota-contract) specified; implementation/database tests are pending. Finding 3 has an [initialization-expiry contract](README.md#initialization-reservation-expiry-contract) specified; implementation/database/storage race tests are pending. Finding 4 has a [multipart cleanup completion contract](README.md#multipart-cleanup-completion-contract) specified; S3 qualification/runtime tests are pending. Absence alone never proves multipart cleanup complete.
 
 This report is generated from the original sequence diagram. It verifies that every nonblank message, note, section marker, and control statement has a corresponding node, edge label, or matched control structure in the full flowchart. Participant codes identify actors and map to full names in the legend; closing \`end\` statements close their original control structures. Additional dotted handoffs connect the independently entered processes without making their execution sequential.
 

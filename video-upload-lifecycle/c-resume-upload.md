@@ -72,7 +72,7 @@ C4 makes no upload/media transition, processing job, cleanup intent or quota cre
 
 ### Required resume acceptance scenarios
 
-These are future API/database/MinIO tests; documentation checks do not execute them.
+These are future API/database/S3 tests; documentation checks do not execute them.
 
 | Scenario | Required result |
 | --- | --- |

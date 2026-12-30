@@ -117,6 +117,28 @@ HTTP route -> handler -> service -> repository -> PostgreSQL
 The proposed end-to-end media pipeline is documented in
 [`VIDEO_UPLOAD_LIFECYCLE.md`](video-upload-lifecycle/VIDEO_UPLOAD_LIFECYCLE.md).
 
+### Planned hosted infrastructure
+
+**Provider decision (2026-12-30): IDCloudHost** for application hosting and
+managed S3-compatible Object Storage. The Next.js frontend, Go API, PostgreSQL,
+RabbitMQ and media workers are planned for IDCloudHost-hosted infrastructure.
+Specific service products, instance sizes, topology and deployment automation
+remain to be selected; this does not claim an existing deployment or managed
+database/broker availability.
+
+Media originals and generated files will use private buckets in
+[IDCloudHost Object Storage](https://idcloudhost.com/object-storage/). We configure
+the buckets, access credentials and application integration while IDCloudHost
+operates the storage service. The [video lifecycle](video-upload-lifecycle/README.md#intended-storage-provider)
+owns the upload, verification and cleanup requirements; S3 compatibility does not
+establish that all required guarantees are supported.
+
+Development services can run locally while real storage tests connect to a
+separate IDCloudHost development bucket. Those tests require active storage
+access and may incur charges. The
+[implementation roadmap](docs/map/video-pipeline-roadmap.md) keeps storage
+qualification as the first milestone before dependent upload behavior is enabled.
+
 ## Repository structure
 
 ```text

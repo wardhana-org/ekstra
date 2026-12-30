@@ -4,7 +4,7 @@
 > lifecycle and is not implemented yet.
 
 The creator uploads the original video through the web-based Creator Studio.
-The browser sends video parts directly to private MinIO (S3 API) storage while
+The browser sends video parts directly to private IDCloudHost S3 storage while
 the backend owns authorization, upload state, processing jobs, and recovery.
 
 ```mermaid
@@ -12,7 +12,7 @@ sequenceDiagram
   participant C as Creator Browser
   participant A as Backend API
   participant D as PostgreSQL
-  participant S as MinIO (S3 API)
+  participant S as IDCloudHost S3
   participant O as Outbox Dispatcher
   participant Q as RabbitMQ
   participant W as Trusted Worker Coordinator
@@ -878,17 +878,17 @@ The lifecycle ends when the creator publishes the processed video and scheduled
 recovery has a path for every incomplete state. Member entitlement checks and
 HLS playback belong to the separate video-delivery lifecycle.
 
-MinIO is the intended provider; distribution, server/SDK versions, deployment
-and endpoints remain undecided. S3 terminology denotes the API. Provider-specific
+IDCloudHost managed Object Storage is the selected service; account, endpoint,
+SDK and bucket configuration remain undecided. S3 terminology denotes its API. Service-specific
 guarantees require verification; the [four follow-up findings](README.md#open-follow-up-audit)
 remain open.
 
 ## Deferred configuration choices
 
-MinIO is the intended provider. Its distribution, server/SDK versions and
-deployment remain deferred. Before implementation, select and verify:
+IDCloudHost hosts the planned infrastructure and operates managed object storage.
+Use the [provider decision](README.md#intended-storage-provider). Before implementation, select and verify:
 
-- the MinIO-supported multipart checksum algorithm and capabilities;
+- the S3-supported multipart checksum algorithm and capabilities;
 - the byte ranges and sample size used by the browser resume fingerprint;
 - lease durations, renewal intervals and reconciliation windows based on measured processing times;
 - a finite fixed reservation lifetime from first admission, never extended by retry/recovery/resume;
