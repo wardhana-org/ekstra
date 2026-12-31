@@ -4,7 +4,7 @@ title: Backend connection
 description: Server-side Next.js requests and the browser API proxy boundary to Go.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
 entity: frontend/lib/backend.ts
@@ -27,7 +27,12 @@ these two address spaces breaks requests.
 
 ## Shape
 
-- [requestBackend](../../../frontend/lib/backend.ts#L10) uses `BACKEND_API_URL`,
+- Draft actions use numeric/null JSON fields and a dedicated `Idempotency-Key`
+  option in the existing server-only transport. Cookies remain restricted to
+  the existing auth names; callers cannot supply arbitrary credential headers.
+  See [draft creation/retry](../processes/manage-video-drafts.md).
+
+- [requestBackend](../../../frontend/lib/backend.ts#L11) uses `BACKEND_API_URL`,
   forwards only the auth cookies and user-agent for authenticated requests,
   disables caching/redirect following and returns `null` for transport failures.
 - [Auth adapter](../../../frontend/features/auth/api.ts#L9) selects `/auth/*`
@@ -37,7 +42,7 @@ these two address spaces breaks requests.
   Both proxy locations preserve the public host and port, replace forwarded
   host, and pass browser source headers through.
   [Next.js rewrites](../../../frontend/next.config.ts#L6) cover `/api/*` when
-  Next.js is accessed directly. [Go wiring](../../../backend/cmd/api/main.go#L60)
+  Next.js is accessed directly. [Go wiring](../../../backend/cmd/api/main.go#L72)
   owns the actual route registration.
 - [Go's request-source check](../../../backend/internal/middleware/csrf.go#L10)
   runs before route handlers. It returns `403` on cross-origin mutations the
@@ -87,7 +92,7 @@ these two address spaces breaks requests.
 
 ## See
 
-- Source: [requestBackend](../../../frontend/lib/backend.ts#L10).
+- Source: [requestBackend](../../../frontend/lib/backend.ts#L11).
 - Checks: [browser service-failure coverage](../../../frontend/tests/auth/auth.spec.ts#L121),
   [request diagnostics and recovery](../../../backend/internal/middleware/diagnostics_test.go#L38),
   [database-failure correlation](../../../backend/internal/handlers/diagnostics_integration_test.go#L55),

@@ -75,6 +75,8 @@ Implemented:
 - Liveness and database-readiness endpoints.
 - Plain homepage, registration, login, protected account view, logout, and session restoration.
 - Private creator platform creation, owner settings, manual public visibility, and public profile pages.
+- Creator video draft creation, listing, reopening and version-checked title/summary editing, without file uploads.
+- Two platform statuses: active (editable) and inactive (owner-readable, read-only and publicly hidden).
 - Local development and production-like Docker Compose configurations.
 - Permanent authentication tests and a GitHub Actions workflow; see [TESTING.md](TESTING.md).
 
@@ -83,7 +85,7 @@ Not yet implemented:
 - Password reset and email verification workflows.
 - Platform operator invitations and permission management.
 - Membership tiers, subscriptions, and payments.
-- Creator content and member feeds.
+- Video file uploads, content publication and member feeds.
 - Administrative interfaces.
 - Production deployment and operational monitoring.
 
@@ -296,6 +298,9 @@ Current migrations:
 | `000006` | Enforce platform-wide IDR pricing using whole-rupiah amounts |
 | `000007` | Enforce complete and unambiguous authentication provider records |
 | `000008` | Limit each user to owning at most one creator platform |
+| `000009` | Constrain platform status to active/inactive without automatic conversion |
+| `000010` | Atomic draft-creation ledger and paginated video-draft index |
+| `000011` | Retain version-bound draft-deletion proof for safe discard retries |
 
 ## Configuration
 
@@ -346,6 +351,20 @@ Through Nginx, backend routes are exposed under `/api`.
 | `GET` | `/api/me/platform` | Return the authenticated owner's platform |
 | `PATCH` | `/api/me/platform` | Update the owner's details or visibility |
 | `GET` | `/api/public/platforms/:slug` | Return a public, active platform's public profile |
+| `POST` | `/api/platforms/:platformId/content` | Idempotently create a VIDEO draft |
+| `GET` | `/api/platforms/:platformId/content` | Paginate the owner's VIDEO drafts |
+| `GET` | `/api/content/:contentId` | Read the owner's saved video metadata |
+| `PATCH` | `/api/content/:contentId` | Save title/summary with expectedContentVersion |
+| `DELETE` | `/api/content/:contentId` | Discard a draft with expectedContentVersion; retain media |
+
+Video draft endpoints save only post metadata; uploading/attaching a video is
+not implemented. See the [draft API contract](backend/README.md#video-draft-api)
+and [A0 implementation boundary](video-upload-lifecycle/a-initialize-upload.md#a0-create-or-reuse-a-video-draft).
+
+Each platform has a default **20-draft cap** across content kinds, configurable
+through the positive `PLATFORM_DRAFT_LIMIT` backend setting. The UI displays the
+server-supplied count/limit. Creation retries do not spend another slot; confirmed
+discard frees a slot. Existing drafts remain readable/editable at capacity.
 
 The authentication endpoints use HTTP-only `access_token` and `refresh_token`
 cookies. Access tokens expire after 15 minutes, refresh tokens after 30 days,
@@ -508,6 +527,21 @@ erDiagram
         timestamp updated_at
     }
 
+    content_draft_creation_requests {
+        bigint platform_id PK, FK
+        uuid creation_key PK
+        string request_hash
+        bigint original_content_id
+        timestamp created_at
+    }
+
+    content_draft_deletions {
+        bigint content_id PK
+        bigint platform_id FK
+        bigint deleted_version
+        timestamp deleted_at
+    }
+
     content_bodies {
         bigint id PK
         bigint content_id FK, UK
@@ -648,6 +682,8 @@ erDiagram
 
     platforms ||--o{ platform_operators : has
     platforms ||--o{ contents : owns
+    platforms ||--o{ content_draft_creation_requests : retains_creation_identity
+    platforms ||--o{ content_draft_deletions : retains_deletion_proof
     platforms ||--o{ media_assets : owns
     platforms ||--o{ membership_tiers : offers
     platforms ||--o{ tags : defines

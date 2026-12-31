@@ -1,7 +1,9 @@
 # Video pipeline implementation roadmap
 
-**Status: planned.** All five milestones remain planned; no video upload or
-processing implementation is claimed by this page. Design/source baseline
+**Status: A0 draft prerequisite implemented and acceptance verified in the working tree; source commit pending.** All five upload
+milestones remain planned; no video upload or processing implementation is claimed.
+The [draft-management card](processes/manage-video-drafts.md) owns the implemented
+storage-independent flow. Design/source baseline
 reviewed: `d742f2551a0ceda76f0a58baf18908c370b9fdd8` on 2026-12-27.
 
 This page owns the implementation order and milestone progress. The
@@ -29,11 +31,24 @@ pass before dependent work advances.
 
 | Order | Milestone | A–L coverage | Status |
 | --- | --- | --- | --- |
+| 0 | Create/reopen/edit video draft metadata without storage | A0 and shared content-version rules only | Implemented and verified; source commit pending |
 | 1 | Qualify the storage assumptions | Storage contracts behind A–E, K/L | Planned |
 | 2 | Initialize and safely abandon uploads | A, D, initialization portions of K/L | Planned |
 | 3 | Transfer and complete an original | B, C, E, completion portions of K/L | Planned |
 | 4 | Process one video profile safely | F, G, H, processing portions of L | Planned |
 | 5 | Expose status and publishing | I, J, full lifecycle integration | Planned |
+
+### 0. Storage-independent draft prerequisite
+
+Create, list, reopen, edit title/summary and explicitly discard owner-authorized VIDEO drafts.
+New draft creation has a configurable platform-wide cap, default 20; idempotent
+replays bypass it, and confirmed discard frees capacity without removing media.
+Use atomic retained creation identities and optimistic versions. Platforms are
+active/editable or inactive/read-only independently of public/private visibility.
+See [draft management](processes/manage-video-drafts.md) for source and tests.
+This prerequisite creates no media/upload/association, quota hold or storage call.
+It may be built before milestone 1; A1 onward remains gated by storage qualification.
+The existing isolated acceptance runner covers this slice without object storage.
 
 ### 1. Qualify the storage assumptions
 

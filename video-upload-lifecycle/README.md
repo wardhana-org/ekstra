@@ -120,7 +120,20 @@ The chart shows successful handoffs and selected alternate routes. Authenticatio
 
 ## Draft and media association contract
 
-This contract addresses original finding **8**. It adds the missing draft-to-media path to the proposed video workflow. The commands below are proposed interfaces, not implemented routes; this documentation adds no migration, content editor, media-library UI, service or deployment. Separate audio/image workflows and published-content editing/deletion remain outside this update.
+**Implementation boundary:** the [draft-management slice](../docs/map/processes/manage-video-drafts.md)
+implements A0 creation/reopening and versioned title/summary edits in PostgreSQL.
+The implemented metadata slice also caps platform-wide drafts at 20 by default
+and provides version-checked discard with retained deletion proof. Discard removes
+post associations while retaining media/storage; it does not cancel uploads or
+credit storage quota. These are application draft-management operations, not
+qualification of upload/processing behavior.
+The list and metadata API/UI support that prerequisite. Media attachment, upload
+reservation, quota, storage, processing and publication below remain proposed.
+Drafts can exist without a video; that never authorizes publication. Owner reads
+are available for inactive platforms, while creation/editing require an active
+platform. Public/private visibility alone does not restrict owner editing.
+
+This contract addresses original finding **8**. A0's creation command is now implemented; the attachment, upload and publication commands below remain proposed. This contract does not claim a complete content editor, media library or deployed pipeline. Separate audio/image workflows and published-content editing/deletion remain outside this slice.
 
 ### Distinguish the post, file and association
 
@@ -139,6 +152,7 @@ For example, draft **101** is a `contents` row; video **804** is a `media_assets
 | Command | Required identity and result |
 | --- | --- |
 | `POST /platforms/{platformId}/content` | Authenticate platform editing permission; idempotently create a VIDEO DRAFT. Return confirmed content ID, status and content version. |
+| Implemented `DELETE /content/{contentId}` | Supply `expectedContentVersion`; discard an authorized current VIDEO DRAFT, retain deletion proof and media/storage, and return 204 on deletion or matching confirmed retry. |
 | Existing proposed `POST /platforms/{platformId}/uploads` | Add `contentId` and `expectedContentVersion` alongside file inputs and the upload idempotency key. A new reservation atomically creates media/upload records and assigns the new media as required PRIMARY. Return the reservation's resulting content version with its existing upload/media identities. |
 | `PUT /content/{contentId}/assets/primary` | Supply `expectedContentVersion` and `mediaId`; assign a retained READY VIDEO from the same platform, or use `mediaId=null` to remove PRIMARY. Return the confirmed current content version. |
 | Existing proposed `POST /content/{contentId}/publish` | Supply `expectedContentVersion`; validate the current draft, associations, required media and access rules transactionally before publication. |
@@ -163,7 +177,7 @@ Missing resources retain not-found behavior; denied permission is 401/403. Stale
 
 ### Retain detached media without resurrecting drafts
 
-Deleting a DRAFT is a guarded, version-checked content operation serialized with attachment and publication. It removes the draft's associations while retaining media and storage; the [existing content foreign-key cascade](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L143) removes links, not the referenced media. If publication wins the race, DRAFT deletion is rejected; if deletion wins, reservation/publication cannot use that missing draft. The broader deletion API and published-content lifecycle are not specified here.
+Deleting a DRAFT is a guarded, version-checked content operation serialized with attachment and publication. The implemented VIDEO-draft DELETE retains version-bound proof for retries. It removes the draft's associations while retaining media and storage; the [existing content foreign-key cascade](../backend/migrations/000005_create_content_and_membership_tables.up.sql#L143) removes links, not the referenced media. If future publication wins the race, DRAFT deletion is rejected; if deletion wins, future reservation/publication cannot use that missing draft. Published-content deletion and other deletion workflows remain outside this implementation.
 
 Removing/replacing an association or deleting its draft does not automatically cancel an already reserved upload, stop processing or delete media. Such uploads can finish into private platform inventory under their existing identities, permissions and fences. Workers never recreate content, restore an old PRIMARY or publish a post. A READY notification is media state; the editor reloads the current draft/association before offering publication. Reuse across drafts is allowed, so deleting one draft cannot delete media used by another.
 

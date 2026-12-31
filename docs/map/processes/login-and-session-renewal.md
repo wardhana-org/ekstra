@@ -3,7 +3,7 @@ type: process
 title: Login and session renewal
 description: Credential login, cookie application, expired-session recovery and conflict handling.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-23
 verified_commit: 6ea0748a5f548a86c28faed867c97ed39ab1b0de
 sources: ["frontend/features/auth/actions.ts","frontend/features/auth/api.ts","frontend/features/auth/session.ts","frontend/features/auth/return-path.ts","frontend/app/session/page.tsx","frontend/tests/auth/auth.spec.ts","backend/internal/handlers/web_auth_handler.go","backend/internal/handlers/auth_refresh_grace_integration_test.go","backend/internal/handlers/auth_username_integration_test.go","backend/internal/services/auth_login_service.go","backend/internal/services/auth_session_service.go","backend/internal/services/auth_token_service.go","backend/internal/repository/auth_session_repository.go","backend/internal/repository/auth_token_lifecycle_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/repository/auth_refresh_policy.go","backend/internal/repository/auth_refresh_policy_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/auth_service.go","backend/internal/services/auth_workflow_test.go","backend/internal/services/auth_token_workflow_test.go"]
@@ -26,6 +26,10 @@ workflow, applies response cookies and routes to an allowed destination. Output
 is an authenticated page, a safe retry/recovery page, or a login prompt.
 
 ## Why this shape
+
+[Draft management](manage-video-drafts.md) adds editor and validated compose
+destinations to the same return-path policy. Renewal returns to a safe GET,
+preserving valid compose identity without replaying creation or metadata writes.
 
 Server Components read auth state; Server Actions write cookies. Concurrent
 rotation and service failures need distinct handling to preserve valid cookies.

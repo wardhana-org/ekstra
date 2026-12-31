@@ -22,6 +22,7 @@ export default async function CreatorPage({ searchParams }: AuthPageProps) {
       <dt>Permanent address</dt><dd>/p/{platform.slug}</dd></dl>
     {platform.status !== "active" && <p role="alert">This platform is read-only and its public page is unavailable.</p>}
     <p><a href="/creator/settings">Platform settings</a></p>
+    <p><a href="/creator/content">Content</a></p>
     {platform.is_public && platform.status === "active" && <p><a href={`/p/${platform.slug}`}>View public page</a></p>}
     <h2>Profile preview</h2>
     <PlatformProfile platform={platform} />

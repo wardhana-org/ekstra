@@ -10,6 +10,12 @@ All initialization writes use the [initialization fence](README.md#initializatio
 
 ## A0. Create or reuse a video draft
 
+**Implementation boundary:** A0 creation/reopening plus list and versioned
+title/summary edits are implemented in the [draft-management slice](../docs/map/processes/manage-video-drafts.md).
+The diagram below remains its behavioral contract. A1–A5, quota, media/PRIMARY
+association and storage initialization are still proposed; a saved draft has no
+video attachment until the later upload reservation transaction is implemented.
+
 ```mermaid
 flowchart TD
     Compose["Creator starts or resumes composition"] --> Existing{"Authorized draft ID already available?"}

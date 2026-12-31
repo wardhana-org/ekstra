@@ -11,7 +11,7 @@ function isPublicPlatform(value: unknown): value is PublicPlatform {
     "slug" in value && typeof value.slug === "string" && "description" in value && (value.description === null || typeof value.description === "string");
 }
 function isPlatform(value: unknown): value is Platform {
-  return isPublicPlatform(value) && "is_public" in value && typeof value.is_public === "boolean" && "status" in value && typeof value.status === "string";
+  return isPublicPlatform(value) && "is_public" in value && typeof value.is_public === "boolean" && "status" in value && (value.status === "active" || value.status === "inactive");
 }
 async function responsePlatform(response: Response): Promise<unknown> {
   try {

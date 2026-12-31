@@ -12,6 +12,7 @@ domain object; an auth **session** is distinct from the frontend `Session` state
 | How do login and expired sessions work? | [Login and renewal](processes/login-and-session-renewal.md) |
 | How is a creator platform created? | [Create platform](processes/create-platform.md) |
 | How does making a platform public/private work? | [Visibility](processes/change-platform-visibility.md) |
+| How are video drafts created, reopened and edited without storage? | [Draft management](processes/manage-video-drafts.md) |
 | In what order should the proposed video pipeline be built? | [Video implementation roadmap](video-pipeline-roadmap.md) |
 | What should I inspect before changing something? | [Change-impact index](effects/CONTEXT.md) |
 | What is implemented versus proposed? | [Map context](CONTEXT.md) |

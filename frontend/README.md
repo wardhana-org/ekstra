@@ -17,6 +17,10 @@ backed by the Go API.
 | `/creator` | Protected dashboard for the user's single owned platform |
 | `/creator/new` | Create a private platform with a fixed slug |
 | `/creator/settings` | Edit saved text details and change public visibility |
+| `/creator/content` | List the owner's saved video drafts with pagination |
+| `/creator/content/new` | Explicitly create a video draft using a retained compose key |
+| `/creator/content/[contentId]` | Read or version-check edits to title and summary |
+| `/creator/content/[contentId]/discard` | Confirm permanent, version-checked draft removal |
 | `/p/[slug]` | Anonymous profile of a public, active platform |
 
 Registration and login create a session and redirect to `/account`. Authenticated
@@ -35,6 +39,28 @@ dashboard; the public URL returns 404 until the platform is public and active.
 Non-active platforms have read-only settings. Image uploads and team management
 are future features.
 
+Video drafts save post metadata in PostgreSQL; they do not upload or attach a
+video. Creation starts with “Untitled video” and a server-generated slug. The
+compose UUID remains in the new-page URL and form during a retry, including a
+lost successful response. Reopening an editor is read-only until Save is pressed.
+Concurrent edits show a conflict instead of overwriting a newer version. Failed
+saves reload saved data; unsaved values must be entered again. Titles accept
+1–255 Unicode code points; summaries are plain text and may be cleared.
+
+The backend supplies the platform-wide draft count and limit (default 20).
+At capacity, creation controls are unavailable; existing drafts can still be
+read/edited. Discard uses a separate confirmation page and explicit Server Action
+and frees a draft slot. It removes post metadata/associations, not retained media.
+Inactive platforms are also prohibited from discarding. The UI does not hardcode
+the cap; 20-row pagination is a separate display policy.
+
+Platforms have `active` and `inactive` statuses independently of public/private
+visibility. Owners with active accounts may create/edit drafts on active public or private
+platforms. Inactive platforms permit owner reads but no creation/editing, and
+their public profiles are hidden. Activity tracking, reactivation and a public
+status-changing API are not implemented. Invalid upstream status values are
+treated as service errors. See the [draft map](../docs/map/processes/manage-video-drafts.md).
+
 ## Minimal styling and JavaScript
 
 Pages use semantic HTML, native links, native form controls, and a small global
@@ -48,7 +74,7 @@ framework JavaScript when JavaScript is enabled.
 
 ## Backend connection and sessions
 
-Server-only modules under `features/auth` and `features/platforms` call the Go API
+Server-only modules under `features/auth`, `features/platforms` and `features/content` call the Go API
 through the shared helper in `lib/backend.ts`.
 `BACKEND_API_URL` must point to the backend origin, without an `/api` suffix. It is
 used at runtime for these requests and at build time for the optional `/api/*`

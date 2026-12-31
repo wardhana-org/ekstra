@@ -2,6 +2,58 @@
 
 This backend is a Go API service. The project is organized so startup code, HTTP routing, configuration, database access, and data models each have a clear place.
 
+## Video draft API
+
+These owner-authenticated routes require an active user account and reuse the
+shared strict JSON, CSRF, no-store and diagnostic policies. Wire fields for this
+new content API use camelCase; existing auth/platform contracts are unchanged.
+
+| Route | Contract |
+| --- | --- |
+| `POST /platforms/{platformId}/content` | JSON `{ "contentType": "VIDEO" }`, UUID `Idempotency-Key` header; `{content}` with 201 for creation or 200 for replay |
+| `GET /platforms/{platformId}/content` | VIDEO/DRAFT only, descending ID, 20 records; optional positive `beforeId`; `{contents,nextCursor,draftCount,draftLimit}` |
+| `GET /content/{contentId}` | Owner's VIDEO record with current version |
+| `PATCH /content/{contentId}` | Positive `expectedContentVersion`, optional title and/or summary; `{content}` |
+| `DELETE /content/{contentId}` | JSON positive `expectedContentVersion`; version-checked DRAFT removal; 204 on deletion or matching confirmed retry |
+
+`PLATFORM_DRAFT_LIMIT` defaults to **20** and must be a positive integer. It counts
+all content kinds in DRAFT for each platform, independently of the 20-row page
+size. New creations serialize on the platform row before counting inside their
+transaction. Existing creation-key replays bypass admission; a rejected new key
+is rolled back and can be retried after capacity is freed. At capacity the API
+returns 409 `platform draft limit reached`, while reads and edits remain allowed.
+Keep the configured policy consistent across API instances. Existing over-limit
+data is not deleted; new creation waits until the count falls below the limit.
+
+Discard removes the content and its post associations, retaining media and storage.
+Migration 000011 retains platform/content/version deletion proof for safe retries.
+Deleted creation keys still return 404 and never recreate a post. An inactive
+platform cannot discard drafts. No storage quota or upload/job is changed.
+
+Drafts begin with “Untitled video,” a `video-{id}` slug (suffix on collision), null
+summary and version 1. Title must trim to 1–255 Unicode code points. Omitted
+fields remain unchanged; null/blank summary clears it. No-op edits keep the
+version; changed metadata increments it once. Metadata writes require DRAFT.
+The response contains id, platformId, contentType, title, slug, summary, status,
+version, createdAt and updatedAt. No media, attachment, policy, storage or job
+record is created by these operations.
+
+The creation ledger and content commit together. Matching keys reuse the original
+identity/current state; deleted identities remain not-found. Reusing a key with
+a conflicting canonical hash is 409. Unconfirmed commits receive one bounded
+primary-resolution attempt before a retryable 503; retry creation with the same
+key. Unexpected failures remain generic 500s, with safe internal diagnostics.
+Malformed JSON/field types are 400, invalid metadata/key/type is 422, missing
+resources are 404 and stale versions/noneditable state are 409.
+
+Migration 000009 constrains platform status to `active`/`inactive` and fails on
+unsupported existing values without converting them. Resolve such records before
+applying it. An inactive platform allows owner reads, rejects writes with 403 and
+remains hidden publicly without changing its saved visibility flag. No status
+setter or inactivity scheduler is added. Migration 000010 adds the purpose-specific
+creation ledger and draft-list index; original content IDs deliberately survive
+content deletion. No object-storage access is needed to run or test this slice.
+
 ## Directory Overview
 
 ```text

@@ -3,7 +3,7 @@ type: process
 title: Change platform visibility
 description: Owner-controlled launch/hide updates and anonymous public-profile lookup.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
 sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","frontend/lib/backend.ts","frontend/app/p/[slug]/page.tsx","backend/cmd/api/main.go","backend/internal/handlers/platform_handler.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
@@ -36,7 +36,7 @@ visibility is enforced by the database query and returned through uncached reads
    [401 branch](../../../frontend/features/platforms/actions.ts#L21) discards the
    mutation and returns through safe recovery rather than replaying it.
 2. The [request-source check](../objects/backend-connection.md) runs before the
-   [owner route](../../../backend/cmd/api/main.go#L69). The
+   [owner route](../../../backend/cmd/api/main.go#L72). The
    [update handler](../../../backend/internal/handlers/platform_handler.go#L62)
    passes authenticated ownership to the [service](../../../backend/internal/services/platform_management_service.go#L40).
    Unexpected handler failures record safe operation/error diagnostics with the

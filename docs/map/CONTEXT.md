@@ -35,8 +35,10 @@ The map records source inspection, not a passing application test run.
 | `leftover` | Retained code outside the current path; no initial cards assigned |
 | `ghost` | Named/planned behavior without an implemented path; never treat it as an available feature |
 
-The [video upload lifecycle](../../video-upload-lifecycle/VIDEO_UPLOAD_LIFECYCLE.md#L1)
-is proposed and explicitly unimplemented. Content/membership tables do exist in
+The [draft-management prerequisite](processes/manage-video-drafts.md) implements
+A0 creation/reopening and versioned title/summary edits without storage. The rest
+of the [video upload lifecycle](../../video-upload-lifecycle/VIDEO_UPLOAD_LIFECYCLE.md#L1)
+remains proposed and unimplemented. Content/membership tables do exist in
 [migration 000005](../../backend/migrations/000005_create_content_and_membership_tables.up.sql#L1),
 but table existence alone does not establish working publishing, subscriptions
 or payments. The [password-help page](../../frontend/app/forgot-password/page.tsx#L1)

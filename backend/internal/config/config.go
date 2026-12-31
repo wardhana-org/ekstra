@@ -13,6 +13,7 @@ import (
 )
 
 type Config struct {
+	PlatformDraftLimit int
 	AppEnv             string
 	DatabaseURL        string
 	Port               string
@@ -53,8 +54,13 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	draftLimit, err := platformDraftLimitEnv()
+	if err != nil {
+		return nil, err
+	}
 
 	var config *Config = &Config{
+		PlatformDraftLimit: draftLimit,
 		AppEnv:             appEnv,
 		DatabaseURL:        databaseURL,
 		Port:               port,
@@ -65,6 +71,20 @@ func Load() (*Config, error) {
 	}
 
 	return config, nil
+}
+
+const DefaultPlatformDraftLimit = 20
+
+func platformDraftLimitEnv() (int, error) {
+	value := strings.TrimSpace(os.Getenv("PLATFORM_DRAFT_LIMIT"))
+	if value == "" {
+		return DefaultPlatformDraftLimit, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit <= 0 {
+		return 0, fmt.Errorf("PLATFORM_DRAFT_LIMIT must be a positive integer")
+	}
+	return limit, nil
 }
 
 func buildDatabaseURL() (string, error) {

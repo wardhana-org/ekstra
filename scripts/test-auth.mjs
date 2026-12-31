@@ -134,6 +134,7 @@ try {
   await run("go", ["build", "-o", binary, "./cmd/api"], { cwd: backend });
   launch(binary, [], { cwd: temporary, server: true, env: {
     APP_ENV: "test", APP_PORT: String(apiPort), GIN_MODE: "test", DB_HOST: "127.0.0.1", DB_PORT: dbPort,
+    PLATFORM_DRAFT_LIMIT: "20",
     DB_USER: "postgres", DB_PASSWORD: "auth_test_only", DB_NAME: "ekstra_auth_test_e2e", DB_SSLMODE: "disable",
     AUTH_COOKIE_SECURE: "false", AUTH_COOKIE_DOMAIN: "", AUTH_COOKIE_SAME_SITE: "lax", TRUSTED_PROXIES: "",
   } });

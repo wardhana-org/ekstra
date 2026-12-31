@@ -61,6 +61,11 @@ For already-PUBLISHED replay, reauthorize and accept only the completed transiti
 
 ## Draft deletion and detached media
 
+The [metadata-only draft slice](../docs/map/processes/manage-video-drafts.md)
+implements version-checked VIDEO-draft DELETE with retained retry proof and a
+confirmation UI. It frees a draft-count slot while retaining media/storage.
+This does not implement J's attachment/publication paths or qualify storage.
+
 Draft deletion is a version-checked content operation using the same content-row serialization. It deletes only a current DRAFT and its associations. The broader deletion API and published-content deletion are outside this update. If publication wins first, DRAFT deletion is rejected; if deletion wins first, new reservation/publication finds no editable content. Competing edits with a stale expected version are conflicts.
 
 Removing/replacing PRIMARY or deleting a draft retains its media privately within the platform, including assets reused by another draft. Retained media counts toward applicable storage quotas. An already reserved upload/worker may finish into platform inventory; no completion callback may recreate content, restore a link or publish anything. Initialization retries likewise preserve the original media/upload identity without reattaching it. Editors reload the current draft before new mutations or publication.

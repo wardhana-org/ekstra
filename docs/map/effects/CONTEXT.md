@@ -16,6 +16,7 @@
 | API URL/prefix, forwarding, timeouts or caching | [Backend connection](../objects/backend-connection.md), then the affected process |
 | Browser request protection or JSON media type | [Backend connection](../objects/backend-connection.md), [authentication](../objects/authentication.md), then the affected mutation |
 | Video upload or publishing | [Implementation boundaries](../CONTEXT.md), then the [video roadmap](../video-pipeline-roadmap.md) and its relevant lifecycle contracts |
+| Video draft creation, title/summary or optimistic versions | [Content draft](../objects/content-draft.md), [draft management](../processes/manage-video-drafts.md), [creator platform](../objects/creator-platform.md) |
 | Memberships or payments | [Implementation boundaries](../CONTEXT.md), then the existing proposed design it links |
 
 ## Process

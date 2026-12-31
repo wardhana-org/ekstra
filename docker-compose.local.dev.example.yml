@@ -39,6 +39,7 @@ services:
     environment:
       APP_ENV: local
       APP_PORT: "8080"
+      PLATFORM_DRAFT_LIMIT: ${PLATFORM_DRAFT_LIMIT:-20}
       DB_HOST: db
       DB_PORT: "5432"
       DB_USER: postgres

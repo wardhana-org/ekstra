@@ -183,3 +183,11 @@ Query hooks:
 - `useCreateUserMutation`
 - `useUpdateUserMutation`
 <!-- END:nextjs-agent-rules -->
+
+## HTML-first draft-management exception
+
+Video draft creation/listing/metadata editing follows the existing Server
+Component and Server Action workflow, including JavaScript-disabled forms.
+Use server-only feature API adapters and the shared backend transport. This
+small slice needs no client cache or TanStack table; revisit that boundary when
+interactive uploading, polling or richer editor state is implemented.

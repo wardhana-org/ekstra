@@ -4,11 +4,11 @@ title: Creator platform
 description: Owner-managed creator identity, profile and public visibility.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-23
 verified_commit: 6ea0748a5f548a86c28faed867c97ed39ab1b0de
 entity: backend/internal/models/platform_model.go
-sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/platform_service.go","backend/internal/services/platform_workflow_test.go"]
+sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/platform_service.go","backend/internal/services/platform_workflow_test.go","backend/migrations/000009_enforce_platform_status.up.sql","backend/migrations/platform_status_integration_test.go"]
 ---
 
 # Creator platform
@@ -26,6 +26,16 @@ platform per user even under concurrent creation; public responses expose a
 deliberate subset instead of leaking the owner-management record.
 
 ## Shape
+
+- Platform status is constrained to `active`/`inactive` by
+  [migration 000009](../../../backend/migrations/000009_enforce_platform_status.up.sql#L1).
+  It is independent of public/private visibility. Inactive platforms retain owner
+  reads, reject writes and remain publicly hidden without rewriting `is_public`.
+  No inactivity automation or creator status setter exists. The
+  [migration regression](../../../backend/migrations/platform_status_integration_test.go#L1)
+  rejects unsupported existing values without silently converting them.
+- [Video draft management](../processes/manage-video-drafts.md) follows those
+  same permissions; drafts do not become public when a platform becomes public.
 
 - [PlatformService](../../../backend/internal/services/platform_service.go#L10)
   consumes a private four-operation `platformRepository` interface. Production

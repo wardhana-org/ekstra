@@ -201,7 +201,7 @@ func TestInactivePlatformIsReadOnlyAndHidden(t *testing.T) {
 	f := newAPIFixture(t)
 	access, _ := f.register(t)
 	requireStatus(t, f.request("POST", "/platforms", platformBody("Original", "original"), access), 201)
-	f.exec(t, "UPDATE platforms SET status='suspended', is_public=true")
+	f.exec(t, "UPDATE platforms SET status='inactive', is_public=true")
 	requireStatus(t, f.request("GET", "/me/platform", nil, access), 200)
 	for _, body := range []string{`{"name":"Changed"}`, `{"is_public":false}`} {
 		requireStatus(t, f.request("PATCH", "/me/platform", []byte(body), access), 403)

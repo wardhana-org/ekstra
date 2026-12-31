@@ -3,7 +3,7 @@ type: process
 title: Create a creator platform
 description: An active authenticated user creates one private platform with a unique slug.
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-18
 verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
 sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","backend/cmd/api/main.go","backend/internal/middleware/auth.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
@@ -34,7 +34,7 @@ while database uniqueness closes concurrent creation races.
 
 1. [createPlatform](../../../frontend/features/platforms/actions.ts#L34) uses the
    shared mutation action and [creator-session checks](../../../frontend/features/platforms/api.ts#L23).
-2. [Route wiring](../../../backend/cmd/api/main.go#L69) applies the
+2. [Route wiring](../../../backend/cmd/api/main.go#L72) applies the
    [request-source check](../objects/backend-connection.md) before
    [active-user middleware](../../../backend/internal/middleware/auth.go#L21).
 3. [Create handler](../../../backend/internal/handlers/platform_handler.go#L35)

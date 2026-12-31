@@ -24,6 +24,10 @@ type apiFixture struct {
 }
 
 func newAPIFixture(t *testing.T) *apiFixture {
+	return newAPIFixtureWithDraftLimit(t, 20)
+}
+
+func newAPIFixtureWithDraftLimit(t *testing.T, limit int) *apiFixture {
 	t.Helper()
 	database := testutil.NewDatabase(t)
 	userRepository := repository.NewUserRepository(database)
@@ -31,9 +35,11 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	platformRepository := repository.NewPlatformRepository(database)
 	authService := services.NewAuthService(userRepository, authRepository)
 	platformService := services.NewPlatformService(platformRepository)
+	contentService := services.NewContentService(repository.NewContentRepository(database, limit))
 	cookies := DefaultAuthCookieConfig()
 	authHandler := NewWebAuthHandler(authService, cookies)
 	platformHandler := NewPlatformHandler(platformService)
+	contentHandler := NewContentHandler(contentService)
 
 	router := gin.New()
 	logs := new(bytes.Buffer)
@@ -54,6 +60,11 @@ func newAPIFixture(t *testing.T) *apiFixture {
 	creatorRoutes.POST("/platforms", platformHandler.Create)
 	creatorRoutes.GET("/me/platform", platformHandler.Owned)
 	creatorRoutes.PATCH("/me/platform", platformHandler.Update)
+	creatorRoutes.POST("/platforms/:platformId/content", contentHandler.Create)
+	creatorRoutes.GET("/platforms/:platformId/content", contentHandler.List)
+	creatorRoutes.GET("/content/:contentId", contentHandler.Get)
+	creatorRoutes.PATCH("/content/:contentId", contentHandler.Update)
+	creatorRoutes.DELETE("/content/:contentId", contentHandler.Delete)
 	return &apiFixture{db: database, router: router, logs: logs}
 }
 

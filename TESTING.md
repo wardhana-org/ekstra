@@ -149,6 +149,36 @@ otherwise-valid grace and otherwise-reuse states. The original grace-predicate
 cases remain covered. PostgreSQL session-rejection cases compare complete session,
 token and security-event snapshots to verify that rejection performs no writes.
 
+## Video draft coverage (no object storage)
+
+Draft-limit regressions configure the production default of 20, race two requests
+for slot 20, verify replay/editing at capacity, count other content kinds and
+verify discard frees exactly one slot. A pagination-only fixture overrides its
+limit to exercise more than one page. Config units reject zero/invalid limits.
+Discard tests cover owner/inactive/version guards, rollback, exact-version
+retries, retained creation identity and retained media. Browser coverage includes
+cap display and explicit discard/keep confirmation with JavaScript on and off.
+
+The same isolated runner discovers content service tests, PostgreSQL/API tests,
+platform-status/ledger migration tests and `frontend/tests/content/drafts.spec.ts`.
+Draft acceptance requires PostgreSQL, the API, frontend and browser only; it does
+not need IDCloudHost, storage credentials, RabbitMQ or FFmpeg. It does not qualify
+the storage service or establish upload/processing acceptance.
+
+Coverage includes atomic creation failure/retry, concurrent idempotency, retained
+deleted identities, slug collisions, Unicode title bounds, metadata no-ops and
+clearing, optimistic edit conflicts, owner isolation, actual inactive-platform
+database guards, pagination, malformed/oversized/cross-origin requests and safe
+diagnostics. Migration tests check both status values, unsupported existing
+values and down/up round trips. Unit substitutes cover dependency failures and
+unconfirmed-write error translation without simulating SQL.
+
+Browser tests run with JavaScript enabled and disabled. The test-only proxy can
+consume a committed draft creation response and replace it with 503, proving that
+the preserved compose key reopens one draft. It can also override one token's
+platform response to exercise read-only UI; real database tests separately prove
+inactive-platform authorization. These controls exist only in the test proxy.
+
 ## Faster checks and reports
 
 The unit tests need neither Docker nor a running application:

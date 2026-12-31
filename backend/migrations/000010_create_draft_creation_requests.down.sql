@@ -1,0 +1,2 @@
+DROP INDEX idx_contents_video_drafts;
+DROP TABLE content_draft_creation_requests;

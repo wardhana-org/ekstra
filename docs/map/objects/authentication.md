@@ -4,7 +4,7 @@ title: Authentication
 description: Database-backed users, sessions and opaque tokens with browser cookie handling.
 cluster: core
 universe: live
-status: verified
+status: stale
 verified_on: 2026-12-23
 verified_commit: 6ea0748a5f548a86c28faed867c97ed39ab1b0de
 entity: backend/internal/services/auth_service.go
@@ -20,6 +20,12 @@ Claims were rechecked on 2026-12-23 against the service-interface source commit
 recorded above.
 
 ## Why this shape
+
+The [return-path policy](../../../frontend/features/auth/return-path.ts#L1)
+also accepts fixed content routes, safe positive numeric editor IDs and only a
+validated compose UUID query on the new-draft route. External/encoded arbitrary
+destinations are not accepted. [Draft management](../processes/manage-video-drafts.md)
+uses the existing session workflow and never automatically replays a mutation.
 
 Token validity depends on persisted session state, enabling revocation and refresh
 reuse detection. A backend outage must remain distinguishable from an invalid
