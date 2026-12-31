@@ -3,7 +3,9 @@ type: process
 title: Manage video drafts
 description: A0 creation/reopening and versioned metadata editing with no storage dependency.
 universe: live
-status: stale
+status: verified
+verified_on: 2026-12-31
+verified_commit: 5fd60a384719bc57f96d9fa5157c85f1f951ca66
 sources: ["backend/cmd/api/main.go","backend/internal/handlers/content_handler.go","backend/internal/services/content_service.go","backend/internal/repository/content_repository.go","backend/internal/handlers/content_integration_test.go","backend/migrations/platform_status_integration_test.go","frontend/app/creator/content/page.tsx","frontend/app/creator/content/new/page.tsx","frontend/app/creator/content/[contentId]/page.tsx","frontend/features/content/api.ts","frontend/features/content/actions.ts","frontend/features/auth/return-path.ts","frontend/lib/backend.ts","frontend/tests/content/drafts.spec.ts","frontend/tests/support/backend-proxy.mjs","frontend/app/creator/content/[contentId]/discard/page.tsx","backend/internal/repository/content_deletion_repository.go","backend/internal/handlers/draft_limit_integration_test.go"]
 consumes: ["../objects/authentication.md","../objects/creator-platform.md","../objects/backend-connection.md"]
 produces: ["../objects/content-draft.md"]
@@ -11,9 +13,9 @@ produces: ["../objects/content-draft.md"]
 
 # Manage video drafts
 
-Working-tree implementation reviewed; source-commit/date verification follows
-the source commit. This is the implemented A0 prerequisite, not a working video
-upload or processing pipeline.
+Claims were rechecked on 2026-12-31 against the draft-management source commit
+recorded above. This implements the storage-independent A0 prerequisite; video
+upload and processing remain planned.
 
 ## Input → Movement → Output
 
@@ -39,12 +41,12 @@ or returns draft metadata and versions, without storage credentials or file byte
    [service](../../../backend/internal/services/content_service.go#L84) validates
    fields before guarded SQL. A conflict reloads saved data and requires review;
    no rejected mutation is automatically replayed.
-5. Inactive platforms retain owner list/detail reads without creation/save
+5. Inactive platforms retain owner list/detail reads without creation/save/discard
    controls. Go enforces actual write restrictions. Public/private alone does
    not restrict an active owner's draft work; no draft becomes public here.
 6. [Return paths](../../../frontend/features/auth/return-path.ts#L1) accept the
-   fixed content routes, safe positive editor IDs and only the validated compose
-   query. Login/renewal returns to GET, preserving the compose intent when valid.
+   fixed content routes, safe positive editor IDs with optional `/discard`, and
+   only the validated compose query. Login/renewal returns to GET, preserving the compose intent when valid.
 
 ## Why this shape
 

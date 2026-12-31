@@ -4,9 +4,9 @@ title: Backend connection
 description: Server-side Next.js requests and the browser API proxy boundary to Go.
 cluster: core
 universe: live
-status: stale
-verified_on: 2026-12-18
-verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
+status: verified
+verified_on: 2026-12-31
+verified_commit: 5fd60a384719bc57f96d9fa5157c85f1f951ca66
 entity: frontend/lib/backend.ts
 sources: ["frontend/lib/backend.ts","frontend/features/auth/api.ts","frontend/features/platforms/api.ts","frontend/next.config.ts","docker/nginx/local.conf","backend/cmd/api/main.go","backend/internal/middleware/csrf.go","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/middleware/diagnostics_test.go","backend/internal/diagnostics/errors_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
 ---
@@ -18,7 +18,7 @@ rewrites are the separate browser-facing proxy path.
 
 ## Why this shape
 
-Claims were rechecked on 2026-12-18 against the strict-JSON source commit
+Claims were rechecked on 2026-12-31 against the draft-management source commit
 recorded above.
 
 Feature code shares cookie forwarding, no-store requests, timeouts and transport
@@ -27,7 +27,7 @@ these two address spaces breaks requests.
 
 ## Shape
 
-- Draft actions use numeric/null JSON fields and a dedicated `Idempotency-Key`
+- Draft actions support DELETE, numeric/null JSON fields and a dedicated `Idempotency-Key`
   option in the existing server-only transport. Cookies remain restricted to
   the existing auth names; callers cannot supply arbitrary credential headers.
   See [draft creation/retry](../processes/manage-video-drafts.md).

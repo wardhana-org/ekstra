@@ -4,9 +4,9 @@ title: Creator platform
 description: Owner-managed creator identity, profile and public visibility.
 cluster: core
 universe: live
-status: stale
-verified_on: 2026-12-23
-verified_commit: 6ea0748a5f548a86c28faed867c97ed39ab1b0de
+status: verified
+verified_on: 2026-12-31
+verified_commit: 5fd60a384719bc57f96d9fa5157c85f1f951ca66
 entity: backend/internal/models/platform_model.go
 sources: ["backend/internal/models/platform_model.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/handlers/json_request.go","backend/internal/handlers/platform_types.go","backend/internal/services/platform_management_service.go","backend/internal/services/platform_validation.go","backend/internal/repository/platform_repository.go","backend/internal/middleware/auth.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","frontend/features/platforms/types.ts","frontend/features/platforms/api.ts","frontend/features/platforms/actions.ts","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go","backend/internal/services/workflow_dependencies_test.go","backend/internal/services/platform_service.go","backend/internal/services/platform_workflow_test.go","backend/migrations/000009_enforce_platform_status.up.sql","backend/migrations/platform_status_integration_test.go"]
 ---
@@ -18,7 +18,7 @@ anonymous response shape.
 
 ## Why this shape
 
-Claims were rechecked on 2026-12-23 against the service-interface source commit
+Claims were rechecked on 2026-12-31 against the draft-management source commit
 recorded above.
 
 Ownership comes from authenticated user state. Database uniqueness enforces one

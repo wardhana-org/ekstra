@@ -4,15 +4,17 @@ title: Content draft
 description: Owner-private VIDEO post metadata with retained creation identity and optimistic versions.
 cluster: core
 universe: live
-status: stale
+status: verified
+verified_on: 2026-12-31
+verified_commit: 5fd60a384719bc57f96d9fa5157c85f1f951ca66
 entity: backend/internal/models/content_model.go
 sources: ["backend/internal/models/content_model.go","backend/internal/repository/content_repository.go","backend/internal/services/content_service.go","backend/internal/handlers/content_handler.go","backend/migrations/000009_enforce_platform_status.up.sql","backend/migrations/000010_create_draft_creation_requests.up.sql","backend/internal/services/content_service_test.go","backend/internal/handlers/content_integration_test.go","frontend/features/content/types.ts","frontend/features/content/api.ts","frontend/features/content/actions.ts","backend/internal/repository/content_resolution_integration_test.go","backend/internal/handlers/content_handler_test.go","backend/internal/config/config.go","backend/internal/config/draft_limit_test.go","backend/internal/repository/content_deletion_repository.go","backend/internal/handlers/draft_limit_integration_test.go","backend/migrations/000011_create_draft_deletions.up.sql"]
 ---
 
 # Content draft
 
-Working-tree implementation reviewed; the source commit/date must be recorded
-after committing before this card can become verified.
+Claims were rechecked on 2026-12-31 against the draft-management source commit
+recorded above.
 
 `ContentDraft` is a VIDEO post in `contents`, not a file. Creation starts DRAFT
 at version 1 with “Untitled video” and a generated slug. The

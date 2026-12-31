@@ -3,9 +3,9 @@ type: process
 title: Create a creator platform
 description: An active authenticated user creates one private platform with a unique slug.
 universe: live
-status: stale
-verified_on: 2026-12-18
-verified_commit: f998b8453c34c3f32f3f112723cd60ed26d709ed
+status: verified
+verified_on: 2026-12-31
+verified_commit: 5fd60a384719bc57f96d9fa5157c85f1f951ca66
 sources: ["frontend/features/platforms/actions.ts","frontend/features/platforms/api.ts","backend/cmd/api/main.go","backend/internal/middleware/auth.go","backend/internal/handlers/platform_handler.go","backend/internal/handlers/platform_request.go","backend/internal/services/platform_management_service.go","backend/internal/repository/platform_repository.go","backend/migrations/000008_enforce_single_platform_owner.up.sql","backend/internal/diagnostics/request.go","backend/internal/diagnostics/errors.go","backend/internal/middleware/diagnostics.go","backend/internal/handlers/response.go","backend/internal/handlers/diagnostics_integration_test.go","backend/internal/handlers/json_request.go","backend/internal/handlers/json_request_test.go","backend/internal/handlers/json_request_integration_test.go"]
 consumes: ["../objects/authentication.md", "../objects/backend-connection.md"]
 produces: ["../objects/creator-platform.md"]
@@ -16,7 +16,7 @@ produces: ["../objects/creator-platform.md"]
 An authenticated active user supplies profile details and receives one owned,
 private platform.
 
-Claims were rechecked on 2026-12-18 against the strict-JSON source commit
+Claims were rechecked on 2026-12-31 against the draft-management source commit
 recorded above.
 
 ## Input → Movement → Output

@@ -1,7 +1,8 @@
 # Video pipeline implementation roadmap
 
-**Status: A0 draft prerequisite implemented and acceptance verified in the working tree; source commit pending.** All five upload
-milestones remain planned; no video upload or processing implementation is claimed.
+**Status: A0 draft prerequisite implemented and verified.** Source commit
+`5fd60a384719bc57f96d9fa5157c85f1f951ca66` was reviewed on 2026-12-31.
+All five upload milestones remain planned; no video upload or processing implementation is claimed.
 The [draft-management card](processes/manage-video-drafts.md) owns the implemented
 storage-independent flow. Design/source baseline
 reviewed: `d742f2551a0ceda76f0a58baf18908c370b9fdd8` on 2026-12-27.
@@ -10,8 +11,8 @@ This page owns the implementation order and milestone progress. The
 [video lifecycle](../../video-upload-lifecycle/README.md) owns behavioral
 contracts; its A–L letters identify runtime processes, not development order.
 The [map boundaries](CONTEXT.md#boundaries) distinguish proposed work from live
-code. Current [API wiring](../../backend/cmd/api/main.go#L47) connects auth and
-platform functionality; existing content/media tables alone are not a pipeline.
+code. Current [API wiring](../../backend/cmd/api/main.go#L47) connects auth, platform
+and draft-metadata functionality; existing content/media tables alone are not a pipeline.
 
 ## Inputs
 
@@ -31,7 +32,7 @@ pass before dependent work advances.
 
 | Order | Milestone | A–L coverage | Status |
 | --- | --- | --- | --- |
-| 0 | Create/reopen/edit video draft metadata without storage | A0 and shared content-version rules only | Implemented and verified; source commit pending |
+| 0 | Create/list/reopen/edit/discard video draft metadata without storage | A0 and shared content-version rules only | Implemented and verified |
 | 1 | Qualify the storage assumptions | Storage contracts behind A–E, K/L | Planned |
 | 2 | Initialize and safely abandon uploads | A, D, initialization portions of K/L | Planned |
 | 3 | Transfer and complete an original | B, C, E, completion portions of K/L | Planned |
